@@ -201,7 +201,27 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         std::fs::remove_dir_all(install_dir)
     }
 
+    /// Written into every install dir; marks a folder as this app's install so a
+    /// failed or interrupted install can be retried into the same non-empty folder.
+    const INSTALL_MARKER: &str = ".gtkwininstaller";
+
+    enum DestCheck { Ok, NotAbsolute, NotEmpty }
+
+    /// Uninstall removes the whole install dir, so only install into a folder that
+    /// is missing, empty, or a previous install of this app.
+    fn check_dest(dest: &Path) -> DestCheck {
+        if !dest.is_absolute() { return DestCheck::NotAbsolute; }
+        let Ok(mut entries) = std::fs::read_dir(dest) else { return DestCheck::Ok };
+        if entries.next().is_none() { return DestCheck::Ok; }
+        let ours = std::fs::read_to_string(dest.join(INSTALL_MARKER))
+            .is_ok_and(|id| id.trim() == APP_ID);
+        if ours { DestCheck::Ok } else { DestCheck::NotEmpty }
+    }
+
     fn do_install(src: &Path, dest: &Path, desktop: bool, startmenu: bool) -> std::io::Result<()> {
+        // Marker first, so a partial install still counts as ours on retry.
+        std::fs::create_dir_all(dest)?;
+        std::fs::write(dest.join(INSTALL_MARKER), APP_ID)?;
         if BUNDLED_UNINSTALLER {
             copy_dir(&src.join("app"), dest)?;
             if let Ok(setup_path) = std::env::var("SETUP_EXE_PATH") {
@@ -702,9 +722,35 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             let startmenu_cb = startmenu_cb.clone();
             let prev_btn = prev_btn.clone();
             let src = src.clone();
+            let window_weak = window.downgrade();
 
             install_btn.connect_clicked(move |btn| {
-                let dest = PathBuf::from(entry.text().as_str());
+                let dest = PathBuf::from(entry.text().trim());
+
+                match check_dest(&dest) {
+                    DestCheck::Ok => {}
+                    DestCheck::NotAbsolute => {
+                        if let Some(win) = window_weak.upgrade() {
+                            AlertDialog::builder()
+                                .message(gettext("Choose an install folder"))
+                                .detail(gettext("Enter a full folder path."))
+                                .build()
+                                .show(Some(&win));
+                        }
+                        return;
+                    }
+                    DestCheck::NotEmpty => {
+                        if let Some(win) = window_weak.upgrade() {
+                            AlertDialog::builder()
+                                .message(gettext("The folder is not empty"))
+                                .detail(gettext("Choose an empty or new folder."))
+                                .build()
+                                .show(Some(&win));
+                        }
+                        return;
+                    }
+                }
+
                 let desktop = desktop_cb.is_active();
                 let startmenu = startmenu_cb.is_active();
 
