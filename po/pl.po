@@ -3,8 +3,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gtkwininstaller 1.0.5\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-06-21 12:28+0200\n"
-"PO-Revision-Date: 2026-06-08 00:00+0200\n"
+"POT-Creation-Date: 2026-12-11 13:43+0100\n"
+"PO-Revision-Date: 2026-12-11 13:00+0100\n"
 "Last-Translator: \n"
 "Language-Team: Polish\n"
 "Language: pl\n"
@@ -14,108 +14,144 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
 "|| n%100>=20) ? 1 : 2);\n"
 
-#: src/main.rs:337
+#: src/main.rs:414 src/main.rs:997 src/setup.rs:112
+#, c-format
+msgid "%s Uninstaller"
+msgstr "Odinstalator %s"
+
+#: src/main.rs:416 src/setup.rs:112
+#, c-format
+msgid "%s Installer"
+msgstr "Instalator %s"
+
+#: src/main.rs:454
 msgid "A GTK-based Windows installer"
-msgstr ""
+msgstr "Instalator oparty na GTK dla systemu Windows"
 
-#: src/main.rs:345 src/main.rs:398
+#: src/main.rs:466 src/main.rs:519
 msgid "Next"
-msgstr ""
+msgstr "Dalej"
 
-#: src/main.rs:364
+#: src/main.rs:485
 msgid "License Agreement"
-msgstr ""
+msgstr "Umowa licencyjna"
 
-#: src/main.rs:388
+#: src/main.rs:509
 msgid "I have read and accept the license agreement"
-msgstr ""
+msgstr "Przeczytałem i akceptuję umowę licencyjną"
 
-#: src/main.rs:394 src/main.rs:478
+#: src/main.rs:515 src/main.rs:599
 msgid "Previous"
-msgstr ""
+msgstr "Wstecz"
 
-#: src/main.rs:446
+#: src/main.rs:567
 msgid "Install location:"
-msgstr ""
+msgstr "Lokalizacja instalacji:"
 
-#: src/main.rs:456
+#: src/main.rs:577
 msgid "Browse..."
-msgstr ""
+msgstr "Przeglądaj..."
 
-#: src/main.rs:464
+#: src/main.rs:585
 msgid "Create desktop shortcut"
-msgstr ""
+msgstr "Utwórz skrót na pulpicie"
 
-#: src/main.rs:468
+#: src/main.rs:589
 msgid "Create Start Menu shortcut"
-msgstr ""
+msgstr "Utwórz skrót w menu Start"
 
-#: src/main.rs:482 src/main.rs:733
+#: src/main.rs:603 src/main.rs:880
 msgid "Install"
-msgstr ""
+msgstr "Zainstaluj"
 
-#: src/main.rs:508
+#: src/main.rs:629
 msgid "Installation complete!"
-msgstr ""
+msgstr "Instalacja zakończona!"
 
-#: src/main.rs:518
+#: src/main.rs:639
 msgid "Finish"
-msgstr ""
+msgstr "Zakończ"
 
-#: src/main.rs:547
+#: src/main.rs:668
 msgid "Installation failed"
-msgstr ""
+msgstr "Instalacja nie powiodła się"
 
-#: src/main.rs:561
+#: src/main.rs:682
 msgid "Try again"
-msgstr ""
+msgstr "Spróbuj ponownie"
 
-#: src/main.rs:614
+#: src/main.rs:735
 #, c-format
 msgid "Uninstall %s?"
-msgstr ""
+msgstr "Odinstalować %s?"
 
-#: src/main.rs:616
+#: src/main.rs:737
 #, c-format
 msgid "%s is already installed"
-msgstr ""
+msgstr "%s jest już zainstalowany"
 
-#: src/main.rs:633 src/main.rs:814
+#: src/main.rs:754 src/main.rs:946
 msgid "Uninstall"
-msgstr ""
+msgstr "Odinstaluj"
 
-#: src/main.rs:677
+#: src/main.rs:798
 msgid "Choose install folder"
-msgstr ""
+msgstr "Wybierz folder instalacji"
 
-#: src/main.rs:704
+#: src/main.rs:829
+msgid "Choose an install folder"
+msgstr "Wybierz folder instalacji"
+
+#: src/main.rs:830
+msgid "Enter a full folder path."
+msgstr "Podaj pełną ścieżkę folderu."
+
+#: src/main.rs:839
+msgid "The folder is not empty"
+msgstr "Folder nie jest pusty"
+
+#: src/main.rs:840
+msgid "Choose an empty or new folder."
+msgstr "Wybierz pusty lub nowy folder."
+
+#: src/main.rs:851
 msgid "Installing..."
-msgstr ""
+msgstr "Instalowanie..."
 
-#: src/main.rs:761
+#: src/main.rs:908
 #, c-format
 msgid "%s is still running"
-msgstr ""
+msgstr "%s nadal działa"
 
-#: src/main.rs:762
+#: src/main.rs:909
 #, c-format
 msgid "Please close %s before uninstalling."
-msgstr ""
+msgstr "Zamknij %s przed odinstalowaniem."
 
-#: src/main.rs:768
+#: src/main.rs:915
 msgid "Uninstalling..."
-msgstr ""
+msgstr "Odinstalowywanie..."
 
-#: src/main.rs:806
+#: src/main.rs:938
 #, c-format
 msgid "%s has been uninstalled."
-msgstr ""
+msgstr "%s został odinstalowany."
 
-#: src/main.rs:818
+#: src/main.rs:950
 msgid "Uninstallation failed"
-msgstr ""
+msgstr "Odinstalowanie nie powiodło się"
 
-#: src/main.rs:867
+#: src/main.rs:999 src/setup.rs:114
 #, c-format
 msgid "%s is already running."
-msgstr ""
+msgstr "%s jest już uruchomiony."
+
+#: src/setup.rs:122
+#, c-format
+msgid "Could not unpack %s: %s"
+msgstr "Nie można rozpakować %s: %s"
+
+#: src/setup.rs:137
+#, c-format
+msgid "Could not start the %s uninstaller."
+msgstr "Nie można uruchomić odinstalatora %s."

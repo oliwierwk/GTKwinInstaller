@@ -22,6 +22,7 @@ svg = ["dep:resvg"]
 zip = { version = "2", default-features = false, features = ["deflate"] }
 winreg = "0.52"
 windows = { version = "0.59", features = [
+    "Win32_Globalization",
     "Win32_System_RestartManager",
     "Win32_UI_WindowsAndMessaging",
 ] }

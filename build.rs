@@ -35,6 +35,87 @@ fn load_config() -> HashMap<String, String> {
     cfg
 }
 
+/// Translated entries of a .po file (non-fuzzy, non-empty, no plurals).
+fn parse_po(text: &str) -> Vec<(String, String)> {
+    fn unquote(s: &str) -> String {
+        let s = s.trim();
+        let s = s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or("");
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' { out.push(c); continue; }
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        }
+        out
+    }
+    let mut entries = Vec::new();
+    let (mut id, mut st, mut fuzzy, mut plural) = (String::new(), String::new(), false, false);
+    let mut field: Option<&str> = None;
+    let mut flush = |id: &mut String, st: &mut String, fuzzy: &mut bool, plural: &mut bool| {
+        if !id.is_empty() && !st.is_empty() && !*fuzzy && !*plural {
+            entries.push((std::mem::take(id), std::mem::take(st)));
+        }
+        id.clear(); st.clear(); *fuzzy = false; *plural = false;
+    };
+    for line in text.lines().chain(std::iter::once("")) {
+        let line = line.trim();
+        if line.is_empty() {
+            flush(&mut id, &mut st, &mut fuzzy, &mut plural);
+            field = None;
+        } else if line.starts_with("#,") {
+            fuzzy |= line.contains("fuzzy");
+        } else if line.starts_with('#') {
+        } else if let Some(rest) = line.strip_prefix("msgid_plural ") {
+            plural = true; let _ = rest; field = None;
+        } else if let Some(rest) = line.strip_prefix("msgid ") {
+            id = unquote(rest); field = Some("id");
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            st = unquote(rest); field = Some("str");
+        } else if line.starts_with('"') {
+            match field {
+                Some("id") => id.push_str(&unquote(line)),
+                Some("str") => st.push_str(&unquote(line)),
+                _ => {}
+            }
+        }
+    }
+    entries
+}
+
+/// Compile po/*.po (overridden per language by PO_DIR/*.po, as in the Makefile)
+/// into a Rust table for setup.exe, which runs before any gettext runtime exists.
+fn write_setup_translations(po_dir: &str, out: &Path) {
+    let mut files: std::collections::BTreeMap<String, std::path::PathBuf> = Default::default();
+    for dir in ["po", po_dir] {
+        if dir.is_empty() { continue; }
+        println!("cargo:rerun-if-changed={dir}");
+        let Ok(entries) = fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("po") { continue; }
+            let lang = path.file_stem().unwrap().to_string_lossy().into_owned();
+            println!("cargo:rerun-if-changed={}", path.display());
+            files.insert(lang, path);
+        }
+    }
+    let mut src = String::from("pub static TRANSLATIONS: &[(&str, &[(&str, &str)])] = &[\n");
+    for (lang, path) in &files {
+        let entries = parse_po(&fs::read_to_string(path).unwrap_or_default());
+        src.push_str(&format!("    ({lang:?}, &[\n"));
+        for (id, st) in entries {
+            src.push_str(&format!("        ({id:?}, {st:?}),\n"));
+        }
+        src.push_str("    ]),\n");
+    }
+    src.push_str("];\n");
+    fs::write(out.join("setup_translations.rs"), src).unwrap();
+}
+
 fn is_true(v: &str) -> bool {
     matches!(v.to_ascii_lowercase().as_str(), "1" | "true")
 }
@@ -50,6 +131,8 @@ fn main() {
     if is_true(&get("BUNDLED_UNINSTALLER")) {
         println!("cargo:rustc-cfg=bundled_uninstaller");
     }
+
+    write_setup_translations(&get("PO_DIR"), Path::new(&env::var("OUT_DIR").unwrap()));
 
     // Assets are packaged by the Makefile straight from ASSETS_DIR; here they are
     // only scanned for SVGs and watched for the embedded icon.

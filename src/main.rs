@@ -411,10 +411,11 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let uninstaller = is_uninstaller();
 
         let title = if uninstaller {
-            format!("{APP_NAME} Uninstaller")
+            gettext("%s Uninstaller")
         } else {
-            format!("{APP_NAME} Installer")
-        };
+            gettext("%s Installer")
+        }
+        .replacen("%s", APP_NAME, 1);
         let window = ApplicationWindow::builder()
             .application(app)
             .title(&title)
@@ -993,7 +994,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     let tmp_exe = tmp.join(self_exe.file_name().unwrap_or_default());
                     if tmp.exists() {
                         if locked_by_other_process(&tmp) {
-                            let name = format!("{APP_NAME} Uninstaller");
+                            let name = gettext("%s Uninstaller").replacen("%s", APP_NAME, 1);
                             show_native_error(
                                 &gettext("%s is already running.").replacen("%s", &name, 1),
                             );

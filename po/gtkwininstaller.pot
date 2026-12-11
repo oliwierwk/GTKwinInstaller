@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gtkwininstaller 1.0.5\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-06-21 12:28+0200\n"
+"POT-Creation-Date: 2026-12-11 13:43+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,108 +17,144 @@ msgstr ""
 "Content-Type: text/plain; charset=CHARSET\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: src/main.rs:337
+#: src/main.rs:414 src/main.rs:997 src/setup.rs:112
+#, c-format
+msgid "%s Uninstaller"
+msgstr ""
+
+#: src/main.rs:416 src/setup.rs:112
+#, c-format
+msgid "%s Installer"
+msgstr ""
+
+#: src/main.rs:454
 msgid "A GTK-based Windows installer"
 msgstr ""
 
-#: src/main.rs:345 src/main.rs:398
+#: src/main.rs:466 src/main.rs:519
 msgid "Next"
 msgstr ""
 
-#: src/main.rs:364
+#: src/main.rs:485
 msgid "License Agreement"
 msgstr ""
 
-#: src/main.rs:388
+#: src/main.rs:509
 msgid "I have read and accept the license agreement"
 msgstr ""
 
-#: src/main.rs:394 src/main.rs:478
+#: src/main.rs:515 src/main.rs:599
 msgid "Previous"
 msgstr ""
 
-#: src/main.rs:446
+#: src/main.rs:567
 msgid "Install location:"
 msgstr ""
 
-#: src/main.rs:456
+#: src/main.rs:577
 msgid "Browse..."
 msgstr ""
 
-#: src/main.rs:464
+#: src/main.rs:585
 msgid "Create desktop shortcut"
 msgstr ""
 
-#: src/main.rs:468
+#: src/main.rs:589
 msgid "Create Start Menu shortcut"
 msgstr ""
 
-#: src/main.rs:482 src/main.rs:733
+#: src/main.rs:603 src/main.rs:880
 msgid "Install"
 msgstr ""
 
-#: src/main.rs:508
+#: src/main.rs:629
 msgid "Installation complete!"
 msgstr ""
 
-#: src/main.rs:518
+#: src/main.rs:639
 msgid "Finish"
 msgstr ""
 
-#: src/main.rs:547
+#: src/main.rs:668
 msgid "Installation failed"
 msgstr ""
 
-#: src/main.rs:561
+#: src/main.rs:682
 msgid "Try again"
 msgstr ""
 
-#: src/main.rs:614
+#: src/main.rs:735
 #, c-format
 msgid "Uninstall %s?"
 msgstr ""
 
-#: src/main.rs:616
+#: src/main.rs:737
 #, c-format
 msgid "%s is already installed"
 msgstr ""
 
-#: src/main.rs:633 src/main.rs:814
+#: src/main.rs:754 src/main.rs:946
 msgid "Uninstall"
 msgstr ""
 
-#: src/main.rs:677
+#: src/main.rs:798
 msgid "Choose install folder"
 msgstr ""
 
-#: src/main.rs:704
+#: src/main.rs:829
+msgid "Choose an install folder"
+msgstr ""
+
+#: src/main.rs:830
+msgid "Enter a full folder path."
+msgstr ""
+
+#: src/main.rs:839
+msgid "The folder is not empty"
+msgstr ""
+
+#: src/main.rs:840
+msgid "Choose an empty or new folder."
+msgstr ""
+
+#: src/main.rs:851
 msgid "Installing..."
 msgstr ""
 
-#: src/main.rs:761
+#: src/main.rs:908
 #, c-format
 msgid "%s is still running"
 msgstr ""
 
-#: src/main.rs:762
+#: src/main.rs:909
 #, c-format
 msgid "Please close %s before uninstalling."
 msgstr ""
 
-#: src/main.rs:768
+#: src/main.rs:915
 msgid "Uninstalling..."
 msgstr ""
 
-#: src/main.rs:806
+#: src/main.rs:938
 #, c-format
 msgid "%s has been uninstalled."
 msgstr ""
 
-#: src/main.rs:818
+#: src/main.rs:950
 msgid "Uninstallation failed"
 msgstr ""
 
-#: src/main.rs:867
+#: src/main.rs:999 src/setup.rs:114
 #, c-format
 msgid "%s is already running."
+msgstr ""
+
+#: src/setup.rs:122
+#, c-format
+msgid "Could not unpack %s: %s"
+msgstr ""
+
+#: src/setup.rs:137
+#, c-format
+msgid "Could not start the %s uninstaller."
 msgstr ""

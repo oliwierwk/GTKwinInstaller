@@ -16,6 +16,43 @@ mod windows {
     #[cfg(bundled)]
     static BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bundle.zip"));
 
+    // po/*.po compiled in by build.rs: setup.exe ships no gettext runtime.
+    include!(concat!(env!("OUT_DIR"), "/setup_translations.rs"));
+
+    /// User's language, picked like libintl: LANGUAGE, LC_ALL, LC_MESSAGES, LANG,
+    /// then the Windows UI language (e.g. "pl-PL").
+    fn ui_language() -> Option<String> {
+        for var in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] {
+            if let Ok(v) = std::env::var(var) {
+                let first = v.split(':').next().unwrap_or("").trim();
+                if !first.is_empty() { return Some(first.to_string()); }
+            }
+        }
+        use windows::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
+        let mut buf = [0u16; 85];
+        let n = unsafe { LCIDToLocaleName(GetUserDefaultUILanguage() as u32, Some(&mut buf), 0) };
+        (n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
+    }
+
+    /// Translate `msgid` via TRANSLATIONS: exact language ("pt_BR"), then the base
+    /// language ("pl" for "pl-PL" or "pl_PL.UTF-8"); falls back to `msgid`.
+    fn tr(msgid: &'static str) -> &'static str {
+        static TABLE: std::sync::OnceLock<Option<&'static [(&'static str, &'static str)]>> =
+            std::sync::OnceLock::new();
+        let table = TABLE.get_or_init(|| {
+            let lang = ui_language()?;
+            let lang = lang.split('.').next().unwrap_or("").replace('-', "_");
+            let base = lang.split('_').next().unwrap_or("");
+            TRANSLATIONS.iter()
+                .find(|(l, _)| *l == lang)
+                .or_else(|| TRANSLATIONS.iter().find(|(l, _)| *l == base))
+                .map(|(_, entries)| *entries)
+        });
+        table
+            .and_then(|t| t.iter().find(|(id, _)| *id == msgid))
+            .map_or(msgid, |(_, s)| *s)
+    }
+
     fn tmp_dir() -> PathBuf {
         std::env::temp_dir().join(APP_NAME)
     }
@@ -62,10 +99,19 @@ mod windows {
     }
 
     pub fn run() {
+        // Installed as uninstaller.exe (bundled mode); see below.
+        let as_uninstaller = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("uninstaller.exe")))
+            .unwrap_or(false);
+
         let tmp = tmp_dir();
         if tmp.exists() {
             if is_locked(&tmp) {
-                show_error(&format!("{APP_NAME} Installer is already running."));
+                // Same msgids as the GTK installer, so existing translations apply.
+                let title = if as_uninstaller { tr("%s Uninstaller") } else { tr("%s Installer") };
+                let name = title.replacen("%s", APP_NAME, 1);
+                show_error(&tr("%s is already running.").replacen("%s", &name, 1));
                 return;
             }
             let _ = std::fs::remove_dir_all(&tmp);
@@ -73,26 +119,22 @@ mod windows {
 
         // Payload is dropped before the uninstaller starts, so uninstall.dat is not held open.
         if let Err(e) = payload().and_then(|data| extract(&data, &tmp)) {
-            show_error(&format!("Could not unpack {APP_NAME}: {e}"));
+            show_error(&tr("Could not unpack %s: %s").replacen("%s", APP_NAME, 1).replacen("%s", &e, 1));
             return;
         }
 
         let installer = tmp.join("installer.exe");
 
-        // Installed as uninstaller.exe (bundled mode). Run the extracted installer
-        // under that same name, so is_uninstaller() works as in non-bundled mode.
-        // Don't wait: staying alive would keep this exe locked inside the install
-        // dir and block its removal. The uninstaller deletes `tmp` itself on exit.
-        let as_uninstaller = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("uninstaller.exe")))
-            .unwrap_or(false);
+        // As uninstaller: run the extracted installer under the same name, so
+        // is_uninstaller() works as in non-bundled mode. Don't wait: staying alive
+        // would keep this exe locked inside the install dir and block its removal.
+        // The uninstaller deletes `tmp` itself on exit.
         if as_uninstaller {
             let uninstaller = tmp.join("uninstaller.exe");
             let started = std::fs::rename(&installer, &uninstaller).is_ok()
                 && std::process::Command::new(&uninstaller).current_dir(&tmp).spawn().is_ok();
             if !started {
-                show_error(&format!("Could not start the {APP_NAME} uninstaller."));
+                show_error(&tr("Could not start the %s uninstaller.").replacen("%s", APP_NAME, 1));
             }
             return;
         }

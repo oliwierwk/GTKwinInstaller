@@ -1,3 +1,4 @@
 # List of source files containing translatable strings.
-# (src/main.rs was removed — add installer source files here when strings are added.)
+# main.rs uses gettext(); setup.rs uses tr() (compiled in by build.rs).
 src/main.rs
+src/setup.rs

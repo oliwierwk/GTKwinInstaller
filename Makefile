@@ -138,7 +138,7 @@ $(SETUP_EXE): $(ZIP)
 # ─── Shared ───────────────────────────────────────────────────────────────────
 
 update-pot:
-	xgettext --language=C --keyword=gettext --from-code=UTF-8 \
+	xgettext --language=C --keyword=gettext --keyword=tr --from-code=UTF-8 \
 	  --package-name=gtkwininstaller \
 	  --package-version=$(shell grep '^version' Cargo.toml | head -1 | cut -d'"' -f2) \
 	  -o po/gtkwininstaller.pot \
