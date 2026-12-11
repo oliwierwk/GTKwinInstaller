@@ -11,8 +11,8 @@ pub const APP_NAME: &str = match option_env!("GTKWIN_APP_NAME") {
 };
 
 /// One-line description shown as subtitle on the installer welcome page.
-/// Not translated — provide it in whatever language you want displayed.
-/// Leave empty ("") to show the default translatable description instead.
+/// Passed through gettext: add it as a msgid in your PO_DIR .po files to
+/// translate it. Leave empty ("") to show the built-in default description.
 pub const APP_DESCRIPTION: &str = match option_env!("GTKWIN_APP_DESCRIPTION") {
     Some(v) => v,
     None => "",
