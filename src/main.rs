@@ -981,7 +981,22 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             }
         });
 
+        // /noninteractive goes ahead by itself: state what happens instead of asking.
+        let auto = has_flag("/noninteractive");
         let title = match &action {
+            _ if auto => match &action {
+                None => gettext("Uninstalling %s").replacen("%s", APP_NAME, 1),
+                Some(_) if same_version && !has_flag("/reinstall") => {
+                    gettext("%s is already installed").replacen("%s", APP_NAME, 1)
+                }
+                Some(_) if same_version => gettext("Reinstalling %s").replacen("%s", APP_NAME, 1),
+                Some((_, true)) => gettext("Downgrading %s to version %s")
+                    .replacen("%s", APP_NAME, 1)
+                    .replacen("%s", APP_VERSION, 1),
+                Some((_, false)) => gettext("Updating %s to version %s")
+                    .replacen("%s", APP_NAME, 1)
+                    .replacen("%s", APP_VERSION, 1),
+            },
             None => gettext("Uninstall %s?").replacen("%s", APP_NAME, 1),
             Some(_) if same_version => gettext("%s is already installed").replacen("%s", APP_NAME, 1),
             Some((_, true)) => gettext("Downgrade %s to version %s?")
