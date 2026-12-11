@@ -76,8 +76,9 @@ package-windows: | check-ucrt64
 	cp -r /ucrt64/share/icons/Adwaita $(DIST_WIN)/share/icons/
 	glib-compile-schemas $(DIST_WIN)/share/glib-2.0/schemas/
 
-	# Installer assets
-	cp -r $(RELEASE)/assets $(DIST_WIN)/
+	# Installer assets (PNG/SVG only), straight from ASSETS_DIR
+	mkdir -p $(DIST_WIN)/assets
+	cp $(wildcard $(ASSETS_DIR)/*.png $(ASSETS_DIR)/*.svg) $(DIST_WIN)/assets/
 
 	# gdk-pixbuf PNG + SVG loaders and their deps
 	mkdir -p $(DIST_WIN)/lib/gdk-pixbuf-2.0/2.10.0/loaders

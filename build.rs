@@ -51,15 +51,9 @@ fn main() {
         println!("cargo:rustc-cfg=bundled_uninstaller");
     }
 
-    let out = env::var("OUT_DIR").unwrap();
-    // OUT_DIR is target/<profile>/build/.../out — go up 3 levels to get target/<profile>/
-    let target_dir = Path::new(&out).ancestors().nth(3).unwrap().to_path_buf();
-    let dest = target_dir.join("assets");
-
+    // Assets are packaged by the Makefile straight from ASSETS_DIR; here they are
+    // only scanned for SVGs and watched for the embedded icon.
     let assets_dir = get("ASSETS_DIR");
-
-    if dest.exists() { fs::remove_dir_all(&dest).unwrap(); }
-    fs::create_dir_all(&dest).unwrap();
 
     println!("cargo:rustc-check-cfg=cfg(has_svg_assets)");
     let mut has_svg = false;
@@ -70,12 +64,12 @@ fn main() {
         if !matches!(ext, "png" | "svg") { continue; }
         if ext == "svg" { has_svg = true; }
         println!("cargo:rerun-if-changed={}", path.display());
-        fs::copy(&path, dest.join(entry.file_name())).unwrap();
     }
     if has_svg { println!("cargo:rustc-cfg=has_svg_assets"); }
 
     #[cfg(target_os = "windows")]
     {
+        let out = env::var("OUT_DIR").unwrap();
         println!("cargo:rerun-if-env-changed=BUNDLE_ZIP");
         println!("cargo:rustc-check-cfg=cfg(bundled)");
         if let Ok(bundle_zip) = std::env::var("BUNDLE_ZIP") {
