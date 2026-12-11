@@ -87,6 +87,11 @@ To also skip the final page, add `/close` (close the window) or `/launch` (start
 then close). They apply only on success; errors stay on screen. If the same version is
 already installed, they close right away, and `/launch` starts the installed app.
 
+`/force` stops the processes that keep the installed files in use (usually the app
+itself) instead of refusing to update or uninstall. Explorer, critical system processes
+and services are never stopped. It works with `/silent`, `/noninteractive` and normal
+runs; each stopped process is printed to stdout.
+
 With `/silent`, errors are written to stderr; the exit code says what happened:
 
 | Code | Meaning |
@@ -94,7 +99,7 @@ With `/silent`, errors are written to stderr; the exit code says what happened:
 | 0 | Installed, updated or uninstalled; or the same version was already installed |
 | 1 | Failed (see stderr) |
 | 2 | Uninstall: the app is not installed |
-| 3 | The app is running |
+| 3 | The app is running (with `/force`: still in use after stopping what could be stopped) |
 | 4 | Install: the default install folder is not empty |
 
 ## Translations

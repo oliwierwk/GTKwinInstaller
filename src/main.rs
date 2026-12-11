@@ -212,6 +212,12 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
     /// `paths` from tracked_paths(): the uninstaller reuses the same scan for progress.
     fn locked_by_other_process(paths: &[PathBuf]) -> bool {
+        !processes_holding(paths).is_empty()
+    }
+
+    /// Processes (other than ours, see own_pids) that Restart Manager reports as
+    /// using any of `paths`. Empty if the query fails.
+    fn processes_holding(paths: &[PathBuf]) -> Vec<windows::Win32::System::RestartManager::RM_PROCESS_INFO> {
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::System::RestartManager::*;
         use windows::core::{PCWSTR, PWSTR};
@@ -224,11 +230,11 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 w
             })
             .collect();
-        if all_files.is_empty() { return false; }
+        if all_files.is_empty() { return Vec::new(); }
 
         let own_pids = own_pids();
 
-        (|| -> windows::core::Result<bool> {
+        (|| -> windows::core::Result<Vec<RM_PROCESS_INFO>> {
             let mut session = 0u32;
             let mut key = [0u16; 33];
             unsafe { RmStartSession(&mut session, Some(0), PWSTR(key.as_mut_ptr())).ok()? };
@@ -246,14 +252,50 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             let mut actual = 0u32;
             let mut reboot = 0u32;
             let _ = unsafe { RmGetList(session, &mut needed, &mut actual, None, &mut reboot) };
-            if needed == 0 { return Ok(false); }
+            if needed == 0 { return Ok(Vec::new()); }
 
             let mut infos = vec![RM_PROCESS_INFO::default(); needed as usize];
             actual = needed;
             unsafe { RmGetList(session, &mut needed, &mut actual, Some(infos.as_mut_ptr()), &mut reboot).ok()? };
 
-            Ok(infos[..actual as usize].iter().any(|p| !own_pids.contains(&p.Process.dwProcessId)))
-        })().unwrap_or(false)
+            infos.truncate(actual as usize);
+            infos.retain(|p| !own_pids.contains(&p.Process.dwProcessId));
+            Ok(infos)
+        })().unwrap_or_default()
+    }
+
+    /// /force: terminate the processes using `paths`, except Explorer, critical
+    /// system processes and services (stopping those would break the session), and
+    /// wait briefly for each to exit so its files are released.
+    fn stop_processes_holding(paths: &[PathBuf]) {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::RestartManager::{RmCritical, RmExplorer, RmService};
+        use windows::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
+        for info in processes_holding(paths) {
+            if [RmExplorer, RmCritical, RmService].contains(&info.ApplicationType) { continue; }
+            let pid = info.Process.dwProcessId;
+            let name = &info.strAppName;
+            let name = String::from_utf16_lossy(&name[..name.iter().position(|&c| c == 0).unwrap_or(name.len())]);
+            println!("Stopping {name} (process {pid})...");
+            unsafe {
+                let Ok(handle) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid) else { continue };
+                if TerminateProcess(handle, 1).is_ok() {
+                    let _ = WaitForSingleObject(handle, 5000);
+                }
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+
+    /// Whether the installed app (or anything else) still uses `paths`. With /force,
+    /// stops those processes first and checks again.
+    fn app_still_running(paths: &[PathBuf]) -> bool {
+        if !locked_by_other_process(paths) { return false; }
+        if !has_flag("/force") { return true; }
+        stop_processes_holding(paths);
+        locked_by_other_process(paths)
     }
 
     /// List of the installer's own runtime files (relative paths), written by the
@@ -325,7 +367,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             return 2;
         };
         let files = tracked_paths(&dir);
-        if locked_by_other_process(&files) {
+        if app_still_running(&files) {
             eprintln!("{APP_NAME} is running. Close it and try again.");
             return 3;
         }
@@ -497,7 +539,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         }
         let result = if let Some(dir) = existing_install() {
             let files = tracked_paths(&dir);
-            if locked_by_other_process(&files) {
+            if app_still_running(&files) {
                 eprintln!("{APP_NAME} is running. Close it and try again.");
                 return 3;
             }
@@ -1228,7 +1270,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let window_weak = window.downgrade();
                 std::rc::Rc::new(move || {
                     let files = tracked_paths(&install_path);
-                    if locked_by_other_process(&files) {
+                    if app_still_running(&files) {
                         if let Some(win) = window_weak.upgrade() { show_still_running(&win); }
                         return;
                     }
@@ -1311,7 +1353,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             let update_btn = update_btn.clone();
             uninstall_btn.connect_clicked(move |btn| {
                 let files = tracked_paths(&install_path);
-                if locked_by_other_process(&files) {
+                if app_still_running(&files) {
                     if let Some(win) = window_weak.upgrade() { show_still_running(&win); }
                     return;
                 }
