@@ -1207,14 +1207,14 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if let (Some(update_btn), Some(install_path), Some((action_label, downgrade))) =
             (update_btn.clone(), existing.clone(), action)
         {
-            // Completion title for this kind of update (fresh installs keep
-            // "Installation complete!").
-            let done_text = if same_version {
-                gettext("Reinstallation complete!")
+            // Button label while running, and completion title, for this kind of
+            // update (fresh installs keep "Installation complete!").
+            let (busy_text, done_text) = if same_version {
+                (gettext("Reinstalling..."), gettext("Reinstallation complete!"))
             } else if downgrade {
-                gettext("Downgrade complete!")
+                (gettext("Downgrading..."), gettext("Downgrade complete!"))
             } else {
-                gettext("Update complete!")
+                (gettext("Updating..."), gettext("Update complete!"))
             };
             let start_update = {
                 let stack = stack.clone();
@@ -1232,7 +1232,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                         if let Some(win) = window_weak.upgrade() { show_still_running(&win); }
                         return;
                     }
-                    update_btn.set_label(&gettext("Updating..."));
+                    update_btn.set_label(&busy_text);
                     update_btn.set_sensitive(false);
                     uninstall_btn.set_sensitive(false);
                     // "Try again" (failed page → options) and Launch use the entry's path.

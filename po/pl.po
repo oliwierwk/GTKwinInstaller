@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gtkwininstaller 1.0.5\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-11 15:38+0100\n"
+"POT-Creation-Date: 2026-12-11 16:00+0100\n"
 "PO-Revision-Date: 2026-12-11 13:00+0100\n"
 "Last-Translator: \n"
 "Language-Team: Polish\n"
@@ -180,20 +180,28 @@ msgid "Installing..."
 msgstr "Instalowanie..."
 
 #: src/main.rs:1213
+msgid "Reinstalling..."
+msgstr "Reinstalowanie..."
+
+#: src/main.rs:1213
 msgid "Reinstallation complete!"
 msgstr "Reinstalacja zakończona!"
+
+#: src/main.rs:1215
+msgid "Downgrading..."
+msgstr "Przywracanie..."
 
 #: src/main.rs:1215
 msgid "Downgrade complete!"
 msgstr "Przywracanie zakończone!"
 
 #: src/main.rs:1217
-msgid "Update complete!"
-msgstr "Aktualizacja zakończona!"
-
-#: src/main.rs:1235
 msgid "Updating..."
 msgstr "Aktualizowanie..."
+
+#: src/main.rs:1217
+msgid "Update complete!"
+msgstr "Aktualizacja zakończona!"
 
 #: src/main.rs:1292
 #, c-format
