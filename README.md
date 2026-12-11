@@ -55,8 +55,7 @@ see the same values. Relative paths are relative to the installer repo root.
 
 ## Updates
 
-When `setup.exe` finds an existing install, it shows both versions with Uninstall and
-one of:
+When `setup.exe` finds an existing install, it offers Uninstall and one of:
 
 - **Update**: this installer's version is newer (or the installed version is unknown)
 - **Reinstall**: same version

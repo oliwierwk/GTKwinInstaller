@@ -833,18 +833,27 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
         complete.append(&cc);
 
-        let cb = GtkBox::new(Orientation::Horizontal, 0);
+        // Close, plus Launch when there is an app to start: the user chooses.
+        let cb = GtkBox::new(Orientation::Horizontal, 12);
         let cs1 = Label::new(None);
         cs1.set_hexpand(true);
-        let finish_btn = Button::builder()
-            .label(gettext("Finish"))
-            .css_classes(["suggested-action", "pill"])
+        let close_btn = Button::builder()
+            .label(gettext("Close"))
+            .css_classes(["pill"])
             .width_request(120)
             .build();
+        let launch_btn = (!APP_EXE.is_empty()).then(|| {
+            Button::builder()
+                .label(gettext("Launch"))
+                .css_classes(["suggested-action", "pill"])
+                .width_request(120)
+                .build()
+        });
         let cs2 = Label::new(None);
         cs2.set_hexpand(true);
         cb.append(&cs1);
-        cb.append(&finish_btn);
+        cb.append(&close_btn);
+        if let Some(b) = &launch_btn { cb.append(b); }
         cb.append(&cs2);
         complete.append(&cb);
 
@@ -932,20 +941,6 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         uc.set_valign(gtk4::Align::Center);
         uc.set_halign(gtk4::Align::Center);
 
-        let already_label = Label::new(Some(&if uninstaller {
-            gettext("Uninstall %s?").replacen("%s", APP_NAME, 1)
-        } else {
-            gettext("%s is already installed").replacen("%s", APP_NAME, 1)
-        }));
-        already_label.add_css_class("title-2");
-        uc.append(&already_label);
-
-        let install_path_label = Label::new(
-            existing.as_deref().and_then(|p| p.to_str()),
-        );
-        install_path_label.add_css_class("dim-label");
-        uc.append(&install_path_label);
-
         // Update / Reinstall / Downgrade next to Uninstall, unless opened as the
         // uninstaller. Unknown installed version (older installs) counts as update.
         let installed = installed_version();
@@ -961,19 +956,32 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 Some(Less) => (gettext("Downgrade"), true),
             }
         });
-        if action.is_some() {
-            let text = match &installed {
-                Some(v) => gettext("Version %s is installed. This installer contains version %s.")
-                    .replacen("%s", v, 1)
-                    .replacen("%s", APP_VERSION, 1),
-                None => gettext("This installer contains version %s.").replacen("%s", APP_VERSION, 1),
-            };
-            let version_label = Label::new(Some(&text));
-            version_label.add_css_class("dim-label");
-            version_label.set_wrap(true);
-            version_label.set_justify(gtk4::Justification::Center);
-            uc.append(&version_label);
-        }
+
+        let title = match &action {
+            None => gettext("Uninstall %s?").replacen("%s", APP_NAME, 1),
+            Some(_) if same_version => gettext("%s is already installed").replacen("%s", APP_NAME, 1),
+            Some((_, true)) => gettext("Downgrade %s to version %s?")
+                .replacen("%s", APP_NAME, 1)
+                .replacen("%s", APP_VERSION, 1),
+            Some((_, false)) => gettext("Update %s to version %s?")
+                .replacen("%s", APP_NAME, 1)
+                .replacen("%s", APP_VERSION, 1),
+        };
+        let already_label = Label::new(Some(&title));
+        already_label.add_css_class("title-2");
+        uc.append(&already_label);
+
+        // Install folder, followed by the installed version when known.
+        let install_path_text = existing.as_deref().map(|p| {
+            let path = p.to_string_lossy();
+            match &installed {
+                Some(v) => format!("{path} {}", gettext("(version %s)").replacen("%s", v, 1)),
+                None => path.into_owned(),
+            }
+        });
+        let install_path_label = Label::new(install_path_text.as_deref());
+        install_path_label.add_css_class("dim-label");
+        uc.append(&install_path_label);
 
         uninstall_page.append(&uc);
 
@@ -1162,9 +1170,19 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if let (Some(update_btn), Some(install_path), Some((action_label, downgrade))) =
             (update_btn.clone(), existing.clone(), action)
         {
+            // Completion title for this kind of update (fresh installs keep
+            // "Installation complete!").
+            let done_text = if same_version {
+                gettext("Reinstallation complete!")
+            } else if downgrade {
+                gettext("Downgrade complete!")
+            } else {
+                gettext("Update complete!")
+            };
             let start_update = {
                 let stack = stack.clone();
                 let failed_detail = failed_detail.clone();
+                let done_label = done_label.clone();
                 let entry = entry.clone();
                 let src = src.clone();
                 let uninstall_btn = uninstall_btn.clone();
@@ -1180,7 +1198,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     update_btn.set_label(&gettext("Updating..."));
                     update_btn.set_sensitive(false);
                     uninstall_btn.set_sensitive(false);
-                    // "Try again" (failed page → options) and Finish use the entry's path.
+                    // "Try again" (failed page → options) and Launch use the entry's path.
                     entry.set_text(&install_path.to_string_lossy());
                     reset_progress(&plabel, &pbar, 0);
                     show_progress(&pbox, true);
@@ -1197,6 +1215,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     let (pbox, plabel, pbar) = (pbox.clone(), plabel.clone(), pbar.clone());
                     let (update_btn, uninstall_btn) = (update_btn.clone(), uninstall_btn.clone());
                     let action_label = action_label.clone();
+                    let (done_label, done_text) = (done_label.clone(), done_text.clone());
                     glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
                         update_progress(&plabel, &pbar);
                         let Some(res) = result.lock().unwrap().take() else {
@@ -1208,7 +1227,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                         uninstall_btn.set_sensitive(true);
                         stack.set_transition_type(StackTransitionType::SlideLeft);
                         match res {
-                            Ok(()) => stack.set_visible_child_name("complete"),
+                            Ok(()) => {
+                                done_label.set_text(&done_text);
+                                stack.set_visible_child_name("complete");
+                            }
                             Err(e) => {
                                 failed_detail.set_text(&e.to_string());
                                 stack.set_visible_child_name("failed");
@@ -1315,19 +1337,21 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             });
         }
 
-        // Finish
+        // Close / Launch
         {
             let window_weak = window.downgrade();
-            finish_btn.connect_clicked(move |_| {
+            close_btn.connect_clicked(move |_| {
+                if let Some(win) = window_weak.upgrade() { win.close(); }
+            });
+        }
+        if let Some(launch_btn) = &launch_btn {
+            let window_weak = window.downgrade();
+            launch_btn.connect_clicked(move |_| {
                 let dest = PathBuf::from(entry.text().as_str());
-                if !APP_EXE.is_empty() {
-                    let _ = std::process::Command::new(dest.join(APP_EXE))
-                        .current_dir(&dest)
-                        .spawn();
-                }
-                if let Some(win) = window_weak.upgrade() {
-                    win.close();
-                }
+                let _ = std::process::Command::new(dest.join(APP_EXE))
+                    .current_dir(&dest)
+                    .spawn();
+                if let Some(win) = window_weak.upgrade() { win.close(); }
             });
         }
 

@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: gtkwininstaller 1.0.5\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-11 14:17+0100\n"
+"POT-Creation-Date: 2026-12-11 14:55+0100\n"
 "PO-Revision-Date: 2026-12-11 13:00+0100\n"
 "Last-Translator: \n"
 "Language-Team: Polish\n"
@@ -14,184 +14,205 @@ msgstr ""
 "Plural-Forms: nplurals=3; plural=(n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 "
 "|| n%100>=20) ? 1 : 2);\n"
 
-#: src/main.rs:481
+#: src/main.rs:555
 #, c-format
 msgid "%s is still running"
 msgstr "%s nadal działa"
 
-#: src/main.rs:482
+#: src/main.rs:556
 #, c-format
 msgid "Please close %s before uninstalling."
 msgstr "Zamknij %s przed odinstalowaniem."
 
-#: src/main.rs:538 src/main.rs:1274 src/setup.rs:121
+#: src/main.rs:611 src/main.rs:1404 src/setup.rs:117
 #, c-format
 msgid "%s Uninstaller"
 msgstr "Odinstalator %s"
 
-#: src/main.rs:540 src/setup.rs:121
+#: src/main.rs:613 src/setup.rs:117
 #, c-format
 msgid "%s Installer"
 msgstr "Instalator %s"
 
-#: src/main.rs:578
+#: src/main.rs:651
 msgid "A GTK-based Windows installer"
 msgstr "Instalator oparty na GTK dla systemu Windows"
 
-#: src/main.rs:590 src/main.rs:643
+#: src/main.rs:663 src/main.rs:716
 msgid "Next"
 msgstr "Dalej"
 
-#: src/main.rs:609
+#: src/main.rs:682
 msgid "License Agreement"
 msgstr "Umowa licencyjna"
 
-#: src/main.rs:633
+#: src/main.rs:706
 msgid "I have read and accept the license agreement"
 msgstr "Przeczytałem i akceptuję umowę licencyjną"
 
-#: src/main.rs:639 src/main.rs:727
+#: src/main.rs:712 src/main.rs:800
 msgid "Previous"
 msgstr "Wstecz"
 
-#: src/main.rs:691
+#: src/main.rs:764
 msgid "Install location:"
 msgstr "Lokalizacja instalacji:"
 
-#: src/main.rs:701
+#: src/main.rs:774
 msgid "Browse..."
 msgstr "Przeglądaj..."
 
-#: src/main.rs:709
+#: src/main.rs:782
 msgid "Create desktop shortcut"
 msgstr "Utwórz skrót na pulpicie"
 
-#: src/main.rs:713
+#: src/main.rs:786
 msgid "Create Start Menu shortcut"
 msgstr "Utwórz skrót w menu Start"
 
-#: src/main.rs:731 src/main.rs:1061
+#: src/main.rs:804 src/main.rs:1147
 msgid "Install"
 msgstr "Zainstaluj"
 
-#: src/main.rs:757
+#: src/main.rs:830
 msgid "Installation complete!"
 msgstr "Instalacja zakończona!"
 
-#: src/main.rs:767
-msgid "Finish"
-msgstr "Zakończ"
+#: src/main.rs:841
+msgid "Close"
+msgstr "Zamknij"
 
-#: src/main.rs:796
+#: src/main.rs:847
+msgid "Launch"
+msgstr "Uruchom"
+
+#: src/main.rs:878
 msgid "Installation failed"
 msgstr "Instalacja nie powiodła się"
 
-#: src/main.rs:810
+#: src/main.rs:892
 msgid "Try again"
 msgstr "Spróbuj ponownie"
 
-#: src/main.rs:863
+#: src/main.rs:954
+msgid "Update"
+msgstr "Aktualizuj"
+
+#: src/main.rs:955
+msgid "Reinstall"
+msgstr "Reinstaluj"
+
+#: src/main.rs:956 src/main.rs:1261
+msgid "Downgrade"
+msgstr "Przywróć"
+
+#: src/main.rs:961
 #, c-format
 msgid "Uninstall %s?"
 msgstr "Odinstalować %s?"
 
-#: src/main.rs:865
+#: src/main.rs:962
 #, c-format
 msgid "%s is already installed"
 msgstr "%s jest już zainstalowany"
 
-#: src/main.rs:882
-msgid "Update"
-msgstr "Aktualizuj"
-
-#: src/main.rs:883
-msgid "Reinstall"
-msgstr "Zainstaluj ponownie"
-
-#: src/main.rs:884 src/main.rs:1158
-msgid "Downgrade"
-msgstr "Obniż wersję"
-
-#: src/main.rs:889
+#: src/main.rs:963
 #, c-format
-msgid "Version %s is installed. This installer contains version %s."
-msgstr "Zainstalowana jest wersja %s. Ten instalator zawiera wersję %s."
+msgid "Downgrade %s to version %s?"
+msgstr "Przywrócić %s do wersji %s?"
 
-#: src/main.rs:892
+#: src/main.rs:966
 #, c-format
-msgid "This installer contains version %s."
-msgstr "Ten instalator zawiera wersję %s."
+msgid "Update %s to version %s?"
+msgstr "Zaktualizować %s do wersji %s?"
 
-#: src/main.rs:912 src/main.rs:1218
+#: src/main.rs:978
+#, c-format
+msgid "(version %s)"
+msgstr "(wersja %s)"
+
+#: src/main.rs:997 src/main.rs:1321
 msgid "Uninstall"
 msgstr "Odinstaluj"
 
-#: src/main.rs:964
+#: src/main.rs:1049
 msgid "Choose install folder"
 msgstr "Wybierz folder instalacji"
 
-#: src/main.rs:999
+#: src/main.rs:1085
 msgid "Choose an install folder"
 msgstr "Wybierz folder instalacji"
 
-#: src/main.rs:1000
+#: src/main.rs:1086
 msgid "Enter a full folder path."
 msgstr "Podaj pełną ścieżkę folderu."
 
-#: src/main.rs:1009
+#: src/main.rs:1095
 msgid "The folder is not empty"
 msgstr "Folder nie jest pusty"
 
-#: src/main.rs:1010
+#: src/main.rs:1096
 msgid "Choose an empty or new folder."
 msgstr "Wybierz pusty lub nowy folder."
 
-#: src/main.rs:1021
+#: src/main.rs:1107
 msgid "Installing..."
 msgstr "Instalowanie..."
 
-#: src/main.rs:1101
+#: src/main.rs:1176
+msgid "Reinstallation complete!"
+msgstr "Reinstalacja zakończona!"
+
+#: src/main.rs:1178
+msgid "Downgrade complete!"
+msgstr "Przywracanie zakończone!"
+
+#: src/main.rs:1180
+msgid "Update complete!"
+msgstr "Aktualizacja zakończona!"
+
+#: src/main.rs:1198
 msgid "Updating..."
 msgstr "Aktualizowanie..."
 
-#: src/main.rs:1152
+#: src/main.rs:1255
 #, c-format
 msgid "Downgrade %s?"
-msgstr "Obniżyć wersję %s?"
+msgstr "Przywrócić %s?"
 
-#: src/main.rs:1154
+#: src/main.rs:1257
 #, c-format
 msgid "The installed version %s is newer than this installer's version %s."
 msgstr "Zainstalowana wersja %s jest nowsza niż wersja %s z tego instalatora."
 
-#: src/main.rs:1158
+#: src/main.rs:1261
 msgid "Cancel"
 msgstr "Anuluj"
 
-#: src/main.rs:1178
+#: src/main.rs:1281
 msgid "Uninstalling..."
 msgstr "Odinstalowywanie..."
 
-#: src/main.rs:1209
+#: src/main.rs:1312
 #, c-format
 msgid "%s has been uninstalled."
 msgstr "%s został odinstalowany."
 
-#: src/main.rs:1223
+#: src/main.rs:1326
 msgid "Uninstallation failed"
 msgstr "Odinstalowanie nie powiodło się"
 
-#: src/main.rs:1276 src/setup.rs:123
+#: src/main.rs:1406 src/setup.rs:119
 #, c-format
 msgid "%s is already running."
 msgstr "%s jest już uruchomiony."
 
-#: src/setup.rs:131
+#: src/setup.rs:127
 #, c-format
 msgid "Could not unpack %s: %s"
 msgstr "Nie można rozpakować %s: %s"
 
-#: src/setup.rs:146
+#: src/setup.rs:158
 #, c-format
 msgid "Could not start the %s uninstaller."
 msgstr "Nie można uruchomić odinstalatora %s."
