@@ -242,14 +242,22 @@ fn create_shortcut(target: &Path, lnk: &Path) {
     }
 
     fn do_install(src: &Path, dest: &Path, desktop: bool, startmenu: bool) -> std::io::Result<()> {
+        // Bundled mode installs setup.exe as the uninstaller; without it (installer.exe
+        // run straight from the zip) the install could never be removed. Check before
+        // writing anything.
+        let setup_exe = if BUNDLED_UNINSTALLER {
+            Some(std::env::var_os("SETUP_EXE_PATH").ok_or_else(|| {
+                std::io::Error::other(gettext("This installer must be run through setup.exe."))
+            })?)
+        } else {
+            None
+        };
         // Marker first, so a partial install still counts as ours on retry.
         std::fs::create_dir_all(dest)?;
         std::fs::write(dest.join(INSTALL_MARKER), APP_ID)?;
-        if BUNDLED_UNINSTALLER {
+        if let Some(setup_exe) = setup_exe {
             copy_dir(&src.join("app"), dest)?;
-            if let Ok(setup_path) = std::env::var("SETUP_EXE_PATH") {
-                let _ = std::fs::copy(setup_path, dest.join("uninstaller.exe"));
-            }
+            std::fs::copy(setup_exe, dest.join("uninstaller.exe"))?;
         } else {
             // Non-bundled: the Makefile merges the app payload into the archive root
             // alongside the installer's GTK runtime (cp -rT), so there is only one set
