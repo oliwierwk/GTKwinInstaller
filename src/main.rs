@@ -19,7 +19,7 @@ mod windows {
     use gtk4::{
         ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, FileDialog,
         HeaderBar, Image, Label, Orientation, ProgressBar, ScrolledWindow, Separator, Stack,
-        StackTransitionType, AlertDialog, TextView, WrapMode, gio, glib, gdk,
+        StackTransitionType, AlertDialog, TextView, WrapMode, gio, glib,
     };
     use libadwaita as adw;
     use gettextrs::gettext;
@@ -59,13 +59,14 @@ mod windows {
             .join(APP_NAME)
     }
 
-    /// Bytes copied (or packed into uninstall.dat) so far by the running install;
-    /// read by the UI for the progress bar.
-    static COPIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// Progress of the running install (bytes copied or packed into uninstall.dat)
+    /// or uninstall (files deleted), read by the UI for the progress bar.
+    static PROGRESS_DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static PROGRESS_TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
         let n = std::fs::copy(from, to)?;
-        COPIED.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        PROGRESS_DONE.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
 
@@ -117,7 +118,7 @@ mod windows {
                     let name = rel.to_string_lossy().replace('\\', "/");
                     zip.start_file(name, opts).map_err(std::io::Error::other)?;
                     let n = std::io::copy(&mut std::fs::File::open(&path)?, zip)?;
-                    COPIED.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                    PROGRESS_DONE.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             Ok(())
@@ -185,14 +186,13 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         paths
     }
 
-    fn locked_by_other_process(install_dir: &Path) -> bool {
+    /// `paths` from tracked_paths(): the uninstaller reuses the same scan for progress.
+    fn locked_by_other_process(paths: &[PathBuf]) -> bool {
         use std::os::windows::ffi::OsStrExt;
         use windows::Win32::System::RestartManager::*;
         use windows::core::{PCWSTR, PWSTR};
 
-        if !install_dir.exists() { return false; }
-
-        let all_files: Vec<Vec<u16>> = tracked_paths(install_dir)
+        let all_files: Vec<Vec<u16>> = paths
             .iter()
             .map(|p| {
                 let mut w: Vec<u16> = p.as_os_str().encode_wide().collect();
@@ -295,7 +295,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         unsafe { let _ = MessageBoxW(None, PCWSTR(text.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR); }
     }
 
-    fn do_uninstall(install_dir: &Path) -> std::io::Result<()> {
+    /// `files` is tracked_paths(install_dir), deleted one by one for progress. Files
+    /// that fail (e.g. read-only) are skipped here; the final remove_dir_all removes
+    /// them and the empty folders, and reports any real error.
+    fn do_uninstall(install_dir: &Path, files: &[PathBuf]) -> std::io::Result<()> {
         if let Some(d) = dirs::desktop_dir() {
             let _ = std::fs::remove_file(d.join(format!("{APP_NAME}.lnk")));
         }
@@ -306,6 +309,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         }
         let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(reg_key());
         let _ = std::env::set_current_dir(std::env::temp_dir());
+        for file in files {
+            let _ = std::fs::remove_file(file);
+            PROGRESS_DONE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         std::fs::remove_dir_all(install_dir)
     }
 
@@ -386,7 +393,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
     }
 
     #[cfg(all(feature = "svg", has_svg_assets))]
-    fn svg_to_texture(path: &std::path::Path, size: i32) -> Option<gdk::Texture> {
+    fn svg_to_texture(path: &std::path::Path, size: i32) -> Option<gtk4::gdk::Texture> {
+        use gtk4::gdk;
         let data = std::fs::read(path).ok()?;
         let tree = resvg::usvg::Tree::from_data(&data, &resvg::usvg::Options::default()).ok()?;
         let size = size.max(1) as u32;
@@ -401,14 +409,16 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
     fn set_asset_image(image: &Image, assets: &std::path::Path, stem: &str, dark: bool, scale: i32) {
         let path = asset_path(assets, stem, dark);
-        let size = 96 * scale.max(1);
+        // Only SVGs are rendered at the display scale; PNGs are loaded as-is.
         #[cfg(all(feature = "svg", has_svg_assets))]
         if path.extension().and_then(|e| e.to_str()) == Some("svg") {
-            if let Some(tex) = svg_to_texture(&path, size) {
+            if let Some(tex) = svg_to_texture(&path, 96 * scale.max(1)) {
                 image.set_paintable(Some(&tex));
                 return;
             }
         }
+        #[cfg(not(all(feature = "svg", has_svg_assets)))]
+        let _ = scale;
         image.set_from_file(Some(&path));
     }
 
@@ -418,7 +428,37 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         image
     }
 
-    /// Show or hide the install progress area. Hidden by opacity, not visibility,
+    /// Percentage label above a progress bar; starts hidden (see show_progress).
+    fn progress_area() -> (GtkBox, Label, ProgressBar) {
+        let area = GtkBox::new(Orientation::Vertical, 6);
+        area.set_margin_top(8);
+        let label = Label::new(Some("0%"));
+        let bar = ProgressBar::new();
+        area.append(&label);
+        area.append(&bar);
+        show_progress(&area, false);
+        (area, label, bar)
+    }
+
+    /// Reset the shared counters before starting an install or uninstall.
+    fn reset_progress(label: &Label, bar: &ProgressBar, total: u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        PROGRESS_DONE.store(0, Relaxed);
+        PROGRESS_TOTAL.store(total, Relaxed);
+        bar.set_fraction(0.0);
+        label.set_text("0%");
+    }
+
+    fn update_progress(label: &Label, bar: &ProgressBar) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let total = PROGRESS_TOTAL.load(Relaxed);
+        if total == 0 { return; }
+        let fraction = (PROGRESS_DONE.load(Relaxed) as f64 / total as f64).min(1.0);
+        bar.set_fraction(fraction);
+        label.set_text(&format!("{:.0}%", fraction * 100.0));
+    }
+
+    /// Show or hide a progress area. Hidden by opacity, not visibility,
     /// so its space stays reserved and the page never shifts; also hidden from
     /// screen readers while transparent.
     fn show_progress(progress_box: &GtkBox, shown: bool) {
@@ -622,15 +662,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
         options.append(&oc);
 
-        // Install progress: percentage above the bar, shown above the buttons
-        // while installing.
-        let progress_box = GtkBox::new(Orientation::Vertical, 6);
-        show_progress(&progress_box, false);
-        progress_box.set_margin_top(8);
-        let progress_label = Label::new(Some("0%"));
-        let progress = ProgressBar::new();
-        progress_box.append(&progress_label);
-        progress_box.append(&progress);
+        // Install progress, shown above the buttons while installing.
+        let (progress_box, progress_label, progress) = progress_area();
         options.append(&progress_box);
 
         let ob = GtkBox::new(Orientation::Horizontal, 8);
@@ -786,7 +819,12 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
         uninstall_page.append(&uc);
 
+        // Uninstall progress, shown above the button while uninstalling.
+        let (uprogress_box, uprogress_label, uprogress) = progress_area();
+        uninstall_page.append(&uprogress_box);
+
         let ub = GtkBox::new(Orientation::Horizontal, 0);
+        ub.set_margin_top(8);
         let us1 = Label::new(None);
         us1.set_hexpand(true);
         let uninstall_btn = Button::builder()
@@ -895,14 +933,9 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 btn.set_sensitive(false);
                 prev_btn.set_sensitive(false);
                 oc.set_sensitive(false);
-                progress.set_fraction(0.0);
-                progress_label.set_text("0%");
+                // Total is set by the install thread once it has measured src.
+                reset_progress(&progress_label, &progress, 0);
                 show_progress(&progress_box, true);
-
-                use std::sync::atomic::Ordering::Relaxed;
-                COPIED.store(0, Relaxed);
-                let total = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-                let total_thread = std::sync::Arc::clone(&total);
 
                 let result: std::sync::Arc<std::sync::Mutex<Option<std::io::Result<()>>>> =
                     std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -910,7 +943,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let src = src.clone();
 
                 std::thread::spawn(move || {
-                    total_thread.store(dir_size(&src).max(1), Relaxed);
+                    PROGRESS_TOTAL.store(dir_size(&src).max(1), std::sync::atomic::Ordering::Relaxed);
                     *result_thread.lock().unwrap() = Some(do_install(&src, &dest, desktop, startmenu));
                 });
 
@@ -924,12 +957,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let oc = oc.clone();
 
                 glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
-                    let total = total.load(Relaxed);
-                    if total > 0 {
-                        let fraction = (COPIED.load(Relaxed) as f64 / total as f64).min(1.0);
-                        progress.set_fraction(fraction);
-                        progress_label.set_text(&format!("{:.0}%", fraction * 100.0));
-                    }
+                    update_progress(&progress_label, &progress);
                     if let Some(res) = result.lock().unwrap().take() {
                         show_progress(&progress_box, false);
                         oc.set_sensitive(true);
@@ -967,7 +995,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if let Some(install_path) = existing {
             let window_weak = window.downgrade();
             uninstall_btn.connect_clicked(move |btn| {
-                if locked_by_other_process(&install_path) {
+                let files = tracked_paths(&install_path);
+                if locked_by_other_process(&files) {
                     if let Some(win) = window_weak.upgrade() {
                         AlertDialog::builder()
                             .message(gettext("%s is still running").replacen("%s", APP_NAME, 1))
@@ -979,18 +1008,24 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 }
                 btn.set_label(&gettext("Uninstalling..."));
                 btn.set_sensitive(false);
+                reset_progress(&uprogress_label, &uprogress, files.len().max(1) as u64);
+                show_progress(&uprogress_box, true);
 
                 let result: std::sync::Arc<std::sync::Mutex<Option<std::io::Result<()>>>> =
                     std::sync::Arc::new(std::sync::Mutex::new(None));
                 let result_thread = std::sync::Arc::clone(&result);
                 let path = install_path.clone();
                 std::thread::spawn(move || {
-                    *result_thread.lock().unwrap() = Some(do_uninstall(&path));
+                    *result_thread.lock().unwrap() = Some(do_uninstall(&path, &files));
                 });
 
                 let btn = btn.clone();
                 let window_weak = window_weak.clone();
+                let uprogress_box = uprogress_box.clone();
+                let uprogress_label = uprogress_label.clone();
+                let uprogress = uprogress.clone();
                 glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                    update_progress(&uprogress_label, &uprogress);
                     let mut guard = result.lock().unwrap();
                     if let Some(res) = guard.take() {
                         drop(guard);
@@ -1008,6 +1043,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                                 }
                             }
                             Err(e) => {
+                                show_progress(&uprogress_box, false);
                                 btn.set_label(&gettext("Uninstall"));
                                 btn.set_sensitive(true);
                                 if let Some(win) = window_weak.upgrade() {
@@ -1058,7 +1094,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     let tmp = temp_installer_dir();
                     let tmp_exe = tmp.join(self_exe.file_name().unwrap_or_default());
                     if tmp.exists() {
-                        if locked_by_other_process(&tmp) {
+                        if locked_by_other_process(&tracked_paths(&tmp)) {
                             let name = gettext("%s Uninstaller").replacen("%s", APP_NAME, 1);
                             show_native_error(
                                 &gettext("%s is already running.").replacen("%s", &name, 1),
