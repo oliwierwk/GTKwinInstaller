@@ -18,7 +18,7 @@ mod windows {
     use gtk4::prelude::*;
     use gtk4::{
         ApplicationWindow, Box as GtkBox, Button, CheckButton, Entry, FileDialog,
-        HeaderBar, Image, Label, Orientation, ScrolledWindow, Separator, Stack,
+        HeaderBar, Image, Label, Orientation, ProgressBar, ScrolledWindow, Separator, Stack,
         StackTransitionType, AlertDialog, TextView, WrapMode, gio, glib, gdk,
     };
     use libadwaita as adw;
@@ -59,6 +59,25 @@ mod windows {
             .join(APP_NAME)
     }
 
+    /// Bytes copied (or packed into uninstall.dat) so far by the running install;
+    /// read by the UI for the progress bar.
+    static COPIED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    fn copy_file(from: &Path, to: &Path) -> std::io::Result<()> {
+        let n = std::fs::copy(from, to)?;
+        COPIED.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Total size of the files under `dir`: what an install copies or packs.
+    fn dir_size(dir: &Path) -> u64 {
+        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+        entries.flatten().map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            _ => e.metadata().map(|m| m.len()).unwrap_or(0),
+        }).sum()
+    }
+
     fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(dst)?;
         for entry in std::fs::read_dir(src)? {
@@ -67,7 +86,7 @@ mod windows {
             if entry.file_type()?.is_dir() {
                 copy_dir(&entry.path(), &dst_path)?;
             } else {
-                std::fs::copy(entry.path(), dst_path)?;
+                copy_file(&entry.path(), &dst_path)?;
             }
         }
         Ok(())
@@ -97,7 +116,8 @@ mod windows {
                 } else {
                     let name = rel.to_string_lossy().replace('\\', "/");
                     zip.start_file(name, opts).map_err(std::io::Error::other)?;
-                    std::io::copy(&mut std::fs::File::open(&path)?, zip)?;
+                    let n = std::io::copy(&mut std::fs::File::open(&path)?, zip)?;
+                    COPIED.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             Ok(())
@@ -318,7 +338,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         std::fs::write(dest.join(INSTALL_MARKER), APP_ID)?;
         if BUNDLED_UNINSTALLER {
             copy_dir(&src.join("app"), dest)?;
-            std::fs::copy(&stub, dest.join("uninstaller.exe"))?;
+            copy_file(&stub, &dest.join("uninstaller.exe"))?;
             write_uninstall_payload(src, &dest.join("uninstall.dat"))?;
         } else {
             // Non-bundled: the Makefile merges the app payload into the archive root
@@ -332,10 +352,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     copy_dir(&entry.path(), &dst)?;
                 } else {
                     if fname == std::ffi::OsStr::new("installer.exe") { continue; }
-                    std::fs::copy(entry.path(), dst)?;
+                    copy_file(&entry.path(), &dst)?;
                 }
             }
-            std::fs::copy(src.join("installer.exe"), dest.join("uninstaller.exe"))?;
+            copy_file(&src.join("installer.exe"), &dest.join("uninstaller.exe"))?;
         }
         write_registry(dest);
         if !APP_EXE.is_empty() {
@@ -396,6 +416,14 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let image = Image::new();
         set_asset_image(&image, assets, stem, dark, 1);
         image
+    }
+
+    /// Show or hide the install progress area. Hidden by opacity, not visibility,
+    /// so its space stays reserved and the page never shifts; also hidden from
+    /// screen readers while transparent.
+    fn show_progress(progress_box: &GtkBox, shown: bool) {
+        progress_box.set_opacity(if shown { 1.0 } else { 0.0 });
+        progress_box.update_state(&[gtk4::accessible::State::Hidden(!shown)]);
     }
 
     fn build_ui(app: &adw::Application) {
@@ -593,6 +621,17 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         oc.append(&startmenu_cb);
 
         options.append(&oc);
+
+        // Install progress: percentage above the bar, shown above the buttons
+        // while installing.
+        let progress_box = GtkBox::new(Orientation::Vertical, 6);
+        show_progress(&progress_box, false);
+        progress_box.set_margin_top(8);
+        let progress_label = Label::new(Some("0%"));
+        let progress = ProgressBar::new();
+        progress_box.append(&progress_label);
+        progress_box.append(&progress);
+        options.append(&progress_box);
 
         let ob = GtkBox::new(Orientation::Horizontal, 8);
         ob.set_margin_top(8);
@@ -817,6 +856,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             let prev_btn = prev_btn.clone();
             let src = src.clone();
             let window_weak = window.downgrade();
+            let progress = progress.clone();
+            let progress_box = progress_box.clone();
+            let progress_label = progress_label.clone();
+            let oc = oc.clone();
 
             install_btn.connect_clicked(move |btn| {
                 let dest = PathBuf::from(entry.text().trim());
@@ -851,6 +894,15 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 btn.set_label(&gettext("Installing..."));
                 btn.set_sensitive(false);
                 prev_btn.set_sensitive(false);
+                oc.set_sensitive(false);
+                progress.set_fraction(0.0);
+                progress_label.set_text("0%");
+                show_progress(&progress_box, true);
+
+                use std::sync::atomic::Ordering::Relaxed;
+                COPIED.store(0, Relaxed);
+                let total = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+                let total_thread = std::sync::Arc::clone(&total);
 
                 let result: std::sync::Arc<std::sync::Mutex<Option<std::io::Result<()>>>> =
                     std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -858,6 +910,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let src = src.clone();
 
                 std::thread::spawn(move || {
+                    total_thread.store(dir_size(&src).max(1), Relaxed);
                     *result_thread.lock().unwrap() = Some(do_install(&src, &dest, desktop, startmenu));
                 });
 
@@ -865,9 +918,21 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let btn = btn.clone();
                 let prev_btn = prev_btn.clone();
                 let failed_detail = failed_detail.clone();
+                let progress = progress.clone();
+                let progress_box = progress_box.clone();
+                let progress_label = progress_label.clone();
+                let oc = oc.clone();
 
-                glib::idle_add_local(move || {
+                glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                    let total = total.load(Relaxed);
+                    if total > 0 {
+                        let fraction = (COPIED.load(Relaxed) as f64 / total as f64).min(1.0);
+                        progress.set_fraction(fraction);
+                        progress_label.set_text(&format!("{:.0}%", fraction * 100.0));
+                    }
                     if let Some(res) = result.lock().unwrap().take() {
+                        show_progress(&progress_box, false);
+                        oc.set_sensitive(true);
                         match res {
                             Ok(()) => {
                                 stack.set_transition_type(StackTransitionType::SlideLeft);
@@ -925,7 +990,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
                 let btn = btn.clone();
                 let window_weak = window_weak.clone();
-                glib::idle_add_local(move || {
+                glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
                     let mut guard = result.lock().unwrap();
                     if let Some(res) = guard.take() {
                         drop(guard);
