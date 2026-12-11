@@ -10,7 +10,7 @@ fn main() {
 
 #[cfg(windows)]
 mod windows {
-    use super::config::{APP_DESCRIPTION, APP_EXE, APP_ID, APP_NAME, BUNDLED_UNINSTALLER, LICENSE_FILE, PUBLISHER, reg_key};
+    use super::config::{APP_DESCRIPTION, APP_EXE, APP_ID, APP_NAME, BUNDLED_UNINSTALLER, LICENSE_PATH, PUBLISHER, reg_key};
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use winreg::enums::*;
@@ -290,11 +290,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let assets = src.join("assets");
         let style_manager = adw::StyleManager::default();
 
-        let license_text: Option<String> = if !LICENSE_FILE.is_empty() {
-            std::fs::read_to_string(src.join(LICENSE_FILE)).ok().filter(|s| !s.is_empty())
-        } else {
-            None
-        };
+        let license_text: Option<String> =
+            std::fs::read_to_string(src.join(LICENSE_PATH)).ok().filter(|s| !s.is_empty());
         let has_license = license_text.is_some();
 
         let existing = existing_install();

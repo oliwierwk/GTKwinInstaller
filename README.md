@@ -17,21 +17,25 @@ Either way, the uninstaller is installed as `uninstaller.exe`.
 
 Requires MSYS2 UCRT64. `make check-ucrt64` installs missing packages.
 
-**Standalone:** edit `config.rs`, put your app's files in `app/`, run `make package-windows`.
+**Standalone:** put your app's files in `app/`, set your keys in `installer.env`
+(see Configuration), run `make package-windows`.
 Output: `dist/gtkwininstaller-setup.exe` and `dist/gtkwininstaller-windows.zip`.
 
-**As a submodule** (no tracked files inside the submodule are edited):
+**As a submodule** (no files inside the submodule are edited):
 
 ```bash
 git submodule add https://github.com/oliwierwk/GTKwinInstaller installer
-cp installer/installer.env.example installer.env   # then edit it
+echo 'APP_NAME=My App' > installer.env   # add any other keys
 make -C installer package-windows INSTALLER_ENV=../installer.env
 ```
 
 ## Configuration
 
-Set keys in `installer.env` (submodule) or `config.rs` / the Makefile (standalone).
-Unset keys use the defaults.
+All configuration lives in one place: `installer.env`, plain `KEY=value` lines.
+Every key and its default is listed and documented in
+[`defaults.env`](defaults.env); `installer.env` only needs the keys you change.
+Both the Makefile and `build.rs` read these files, so `make` and plain `cargo build`
+see the same values. Relative paths are relative to the installer repo root.
 
 | Key | Default | Description |
 |-----|---------|-------------|
@@ -40,12 +44,11 @@ Unset keys use the defaults.
 | `PUBLISHER` | `GTKwinInstaller` | Registry publisher |
 | `APP_ID` | `com.gtkwininstaller.GTKwinInstaller` | Reverse-DNS application ID |
 | `APP_EXE` | `MyApp.cmd` | App executable in the install dir, used for shortcuts and launch-after-install. Empty disables both. |
-| `LICENSE_FILE` | `LICENSE` | License shown during install, relative to the install root. Empty hides the page. |
 | `BUNDLED_UNINSTALLER` | `0` | `1` selects bundled mode |
 | `APP_ICON_DARK` | `1` | Embed the dark icon variant (`app-icon-dark.svg/png`) as the `.exe` icon |
-| `APP_DIR` | `app/` | App payload directory |
-| `ASSETS_DIR` | `assets/` | Images: `app-icon`, `install-success`, `install-error` (SVG or PNG) |
-| `LICENSE` | `app/LICENSE` | License file copied into the package |
+| `APP_DIR` | `app` | App payload directory |
+| `ASSETS_DIR` | `assets` | Images: `app-icon`, `install-success`, `install-error` (SVG or PNG) |
+| `LICENSE` | `app/LICENSE` | License shown during install. Empty hides the page. |
 | `PO_DIR` | — | Extra `.po` files; override or add languages |
 | `APP_BUILD` | — | Shell command run before staging, e.g. `cargo build --release` |
 

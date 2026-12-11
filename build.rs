@@ -1,16 +1,62 @@
+use std::collections::HashMap;
 use std::env;
 use std::fs;
 use std::path::Path;
 
+/// Parse a plain KEY=value file (the subset of Make syntax shared with the Makefile).
+fn read_env_file(path: &str, into: &mut HashMap<String, String>) {
+    println!("cargo:rerun-if-changed={path}");
+    let Ok(text) = fs::read_to_string(path) else { return };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim().trim_end_matches([':', '?']).trim();
+        into.insert(key.to_string(), value.trim().to_string());
+    }
+}
+
+/// Resolve configuration: defaults.env < installer.env < GTKWIN_* env vars.
+/// The Makefile exports GTKWIN_* from the same files, so make and plain cargo agree.
+fn load_config() -> HashMap<String, String> {
+    if !Path::new("defaults.env").exists() {
+        panic!("defaults.env not found");
+    }
+    let mut cfg = HashMap::new();
+    read_env_file("defaults.env", &mut cfg);
+    println!("cargo:rerun-if-env-changed=INSTALLER_ENV");
+    let user = env::var("INSTALLER_ENV").unwrap_or_else(|_| "installer.env".into());
+    read_env_file(&user, &mut cfg);
+    for (key, value) in cfg.iter_mut() {
+        let var = format!("GTKWIN_{key}");
+        println!("cargo:rerun-if-env-changed={var}");
+        if let Ok(v) = env::var(&var) { *value = v; }
+    }
+    cfg
+}
+
+fn is_true(v: &str) -> bool {
+    matches!(v.to_ascii_lowercase().as_str(), "1" | "true")
+}
+
 fn main() {
+    let cfg = load_config();
+    let get = |k: &str| cfg.get(k).cloned().unwrap_or_default();
+
+    for key in ["APP_NAME", "APP_DESCRIPTION", "PUBLISHER", "APP_ID", "APP_EXE"] {
+        println!("cargo:rustc-env=GTKWIN_{key}={}", get(key));
+    }
+    println!("cargo:rustc-check-cfg=cfg(bundled_uninstaller)");
+    if is_true(&get("BUNDLED_UNINSTALLER")) {
+        println!("cargo:rustc-cfg=bundled_uninstaller");
+    }
+
     let out = env::var("OUT_DIR").unwrap();
     // OUT_DIR is target/<profile>/build/.../out — go up 3 levels to get target/<profile>/
     let target_dir = Path::new(&out).ancestors().nth(3).unwrap().to_path_buf();
     let dest = target_dir.join("assets");
 
-    // ASSETS_DIR: overridable for submodule use (default: assets/)
-    println!("cargo:rerun-if-env-changed=ASSETS_DIR");
-    let assets_dir = env::var("ASSETS_DIR").unwrap_or_else(|_| "assets".into());
+    let assets_dir = get("ASSETS_DIR");
 
     if dest.exists() { fs::remove_dir_all(&dest).unwrap(); }
     fs::create_dir_all(&dest).unwrap();
@@ -55,25 +101,7 @@ fn main() {
             writer.finish().unwrap();
         }
 
-        // Emit rerun-if-env-changed for every GTKWIN_* var (rustc tracks option_env!
-        // automatically, but being explicit ensures build.rs itself also reruns).
-        for var in &[
-            "GTKWIN_APP_NAME", "GTKWIN_APP_DESCRIPTION", "GTKWIN_PUBLISHER", "GTKWIN_APP_ID",
-            "GTKWIN_LICENSE_FILE", "GTKWIN_BUNDLED_UNINSTALLER", "GTKWIN_APP_ICON_DARK",
-            "GTKWIN_APP_EXE",
-        ] {
-            println!("cargo:rerun-if-env-changed={var}");
-        }
-
-        println!("cargo:rerun-if-changed=config.rs");
-        let config_src = fs::read_to_string("config.rs").unwrap_or_default();
-
-        // GTKWIN_APP_ICON_DARK env wins; fall back to config.rs constant
-        let icon_dark = match env::var("GTKWIN_APP_ICON_DARK") {
-            Ok(v) => v == "1" || v == "true",
-            Err(_) => config_src.contains("APP_ICON_DARK: bool = true"),
-        };
-        let icon_stem = if icon_dark { "app-icon-dark" } else { "app-icon" };
+        let icon_stem = if is_true(&get("APP_ICON_DARK")) { "app-icon-dark" } else { "app-icon" };
 
         let ico_path = Path::new(&out).join("app.ico");
         let svg_path = format!("{assets_dir}/{icon_stem}.svg");

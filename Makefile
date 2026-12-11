@@ -5,31 +5,23 @@ DIST_WIN  := dist/windows
 ZIP       := dist/gtkwininstaller-windows.zip
 SETUP_EXE := dist/gtkwininstaller-setup.exe
 
-# ─── Per-consumer config ──────────────────────────────────────────────────────
-# Submodule users: copy installer.env.example → installer.env in the parent
-# repo, fill it in, then: make -C installer package-windows INSTALLER_ENV=../installer.env
-# Standalone users: edit config.rs and app/ directly; leave these defaults.
+# ─── Configuration ────────────────────────────────────────────────────────────
+# All keys and defaults: defaults.env. Overrides: installer.env (standalone) or
+#   make -C installer package-windows INSTALLER_ENV=../installer.env (submodule).
+# build.rs reads the same files; the resolved values are also exported as
+# GTKWIN_* so command-line overrides (make KEY=value) reach cargo too.
 INSTALLER_ENV ?= installer.env
+export INSTALLER_ENV
+include defaults.env
 -include $(INSTALLER_ENV)
 
-APP_DIR    ?= app
-ASSETS_DIR ?= assets
-LICENSE    ?= app/LICENSE
-APP_BUILD  ?=
-PO_DIR     ?=
+CARGO_KEYS := APP_NAME APP_DESCRIPTION PUBLISHER APP_ID APP_EXE \
+              BUNDLED_UNINSTALLER APP_ICON_DARK ASSETS_DIR
+$(foreach k,$(CARGO_KEYS),$(eval export GTKWIN_$(k) = $$($(k))))
+
+IS_BUNDLED  := $(filter 1 true TRUE True,$(BUNDLED_UNINSTALLER))
 SVG_FEATURE := $(if $(wildcard $(ASSETS_DIR)/*.svg),--features svg,)
 # ─────────────────────────────────────────────────────────────────────────────
-
-# Branding forwarded into cargo builds as env vars (only set if non-empty)
-CARGO_ENV = ASSETS_DIR='$(ASSETS_DIR)' \
-  $(if $(APP_NAME),GTKWIN_APP_NAME='$(APP_NAME)') \
-  $(if $(APP_DESCRIPTION),GTKWIN_APP_DESCRIPTION='$(APP_DESCRIPTION)') \
-  $(if $(PUBLISHER),GTKWIN_PUBLISHER='$(PUBLISHER)') \
-  $(if $(APP_ID),GTKWIN_APP_ID='$(APP_ID)') \
-  $(if $(LICENSE_FILE),GTKWIN_LICENSE_FILE='$(LICENSE_FILE)') \
-  $(if $(BUNDLED_UNINSTALLER),GTKWIN_BUNDLED_UNINSTALLER='$(BUNDLED_UNINSTALLER)') \
-  $(if $(APP_ICON_DARK),GTKWIN_APP_ICON_DARK='$(APP_ICON_DARK)') \
-  $(if $(APP_EXE),GTKWIN_APP_EXE='$(APP_EXE)')
 
 .PHONY: all package package-windows build check-rust check-ucrt64 clean update-pot
 
@@ -65,7 +57,7 @@ check-ucrt64: check-rust
 
 package-windows: | check-ucrt64
 	$(if $(APP_BUILD),$(APP_BUILD))
-	$(CARGO_ENV) cargo build --release --bin $(BINARY) $(SVG_FEATURE)
+	cargo build --release --bin $(BINARY) $(SVG_FEATURE)
 	rm -rf $(DIST_WIN) && mkdir -p $(DIST_WIN)/share/glib-2.0
 
 	# Copy installer binary (fixed name so setup.rs can find it)
@@ -100,15 +92,15 @@ package-windows: | check-ucrt64
 	# Bundled: app goes in app/ subdir (uninstaller is setup.exe, no GTK needed).
 	# Non-bundled: app merged into archive root alongside GTK runtime — one set
 	# of DLLs. App files overwrite installer's on conflict (same MSYS2 build).
-ifeq ($(BUNDLED_UNINSTALLER),true)
+ifneq ($(IS_BUNDLED),)
 	cp -r $(APP_DIR) $(DIST_WIN)/app
 else
 	cp -rT $(APP_DIR) $(DIST_WIN)/
 endif
 	# ─────────────────────────────────────────────────────────────────────────
 
-	# License shown during installation (optional)
-	[ -f $(LICENSE) ] && cp $(LICENSE) $(DIST_WIN)/LICENSE || true
+	# License shown during installation (optional; empty LICENSE hides the page)
+	$(if $(LICENSE),[ -f '$(LICENSE)' ] && cp '$(LICENSE)' $(DIST_WIN)/assets/license.txt || true)
 
 	# Built-in translations; PO_DIR overrides per-language if set
 	for po in po/*.po; do \
@@ -127,11 +119,11 @@ endif
 	cd $(DIST_WIN) && zip -r ../../$(ZIP) .
 
 	# Build self-extracting installer
-	BUNDLE_ZIP=$(ZIP) $(CARGO_ENV) cargo build --release --bin setup
+	BUNDLE_ZIP=$(ZIP) cargo build --release --bin setup
 	cp $(RELEASE)/setup.exe $(SETUP_EXE)
 
 $(SETUP_EXE): $(ZIP)
-	BUNDLE_ZIP=$(ZIP) $(CARGO_ENV) cargo build --release --bin setup
+	BUNDLE_ZIP=$(ZIP) cargo build --release --bin setup
 	cp $(RELEASE)/setup.exe $(SETUP_EXE)
 
 # ─── Shared ───────────────────────────────────────────────────────────────────
