@@ -73,6 +73,9 @@ fn main() {
         println!("cargo:rerun-if-env-changed=BUNDLE_ZIP");
         println!("cargo:rustc-check-cfg=cfg(bundled)");
         if let Ok(bundle_zip) = std::env::var("BUNDLE_ZIP") {
+            // The path stays the same between packages; watch the contents too, or a
+            // rebuilt zip (e.g. only the app changed) would not be re-embedded.
+            println!("cargo:rerun-if-changed={bundle_zip}");
             println!("cargo:rustc-cfg=bundled");
             let bundle_dest = Path::new(&out).join("bundle.zip");
             let src_data = fs::read(&bundle_zip).unwrap();
