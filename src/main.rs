@@ -1064,6 +1064,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             let progress_box = progress_box.clone();
             let progress_label = progress_label.clone();
             let oc = oc.clone();
+            let failed_detail = failed_detail.clone();
 
             install_btn.connect_clicked(move |btn| {
                 let dest = PathBuf::from(entry.text().trim());
