@@ -38,55 +38,66 @@ mod windows {
         })
     }
 
-    pub fn run() {
+    /// The zip to extract: embedded in the full setup.exe, or — for the uninstaller
+    /// stub (setup built without BUNDLE_ZIP) — uninstall.dat next to this exe.
+    fn payload() -> Result<std::borrow::Cow<'static, [u8]>, String> {
+        #[cfg(bundled)]
+        { Ok(std::borrow::Cow::Borrowed(BUNDLE)) }
         #[cfg(not(bundled))]
         {
-            show_error(&format!("Not a bundled build — run 'make dist/gtkwininstaller-setup.exe' to create the installer."));
-            return;
+            let dat = std::env::current_exe()
+                .map_err(|e| e.to_string())?
+                .with_file_name("uninstall.dat");
+            std::fs::read(&dat)
+                .map(std::borrow::Cow::Owned)
+                .map_err(|e| format!("Cannot read {}: {e}", dat.display()))
         }
-        #[cfg(bundled)]
-        {
-            use std::io::Cursor;
-            let tmp = tmp_dir();
+    }
 
-            if tmp.exists() {
-                if is_locked(&tmp) {
-                    show_error(&format!("{APP_NAME} Installer is already running."));
-                    return;
-                }
-                let _ = std::fs::remove_dir_all(&tmp);
-            }
+    fn extract(data: &[u8], tmp: &std::path::Path) -> Result<(), String> {
+        std::fs::create_dir_all(tmp).map_err(|e| e.to_string())?;
+        zip::ZipArchive::new(std::io::Cursor::new(data))
+            .and_then(|mut a| a.extract(tmp))
+            .map_err(|e| e.to_string())
+    }
 
-            std::fs::create_dir_all(&tmp).unwrap();
-            let mut archive = zip::ZipArchive::new(Cursor::new(BUNDLE)).unwrap();
-            archive.extract(&tmp).unwrap();
-
-            let self_exe = std::env::current_exe().unwrap_or_default();
-            let installer = tmp.join("installer.exe");
-
-            // Bundled mode installs this exe as uninstaller.exe. Run the extracted
-            // installer under that same name, so is_uninstaller() works as in
-            // non-bundled mode. Don't wait: staying alive would keep this exe locked
-            // inside the install dir and block its removal. The uninstaller deletes
-            // `tmp` itself on exit.
-            let as_uninstaller = self_exe
-                .file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("uninstaller.exe"));
-            if as_uninstaller {
-                let uninstaller = tmp.join("uninstaller.exe");
-                let started = std::fs::rename(&installer, &uninstaller).is_ok()
-                    && std::process::Command::new(&uninstaller).current_dir(&tmp).spawn().is_ok();
-                if !started {
-                    show_error(&format!("Could not start the {APP_NAME} uninstaller."));
-                }
+    pub fn run() {
+        let tmp = tmp_dir();
+        if tmp.exists() {
+            if is_locked(&tmp) {
+                show_error(&format!("{APP_NAME} Installer is already running."));
                 return;
             }
-
-            let _ = std::process::Command::new(&installer)
-                .current_dir(&tmp)
-                .env("SETUP_EXE_PATH", &self_exe)
-                .status();
             let _ = std::fs::remove_dir_all(&tmp);
         }
+
+        // Payload is dropped before the uninstaller starts, so uninstall.dat is not held open.
+        if let Err(e) = payload().and_then(|data| extract(&data, &tmp)) {
+            show_error(&format!("Could not unpack {APP_NAME}: {e}"));
+            return;
+        }
+
+        let installer = tmp.join("installer.exe");
+
+        // Installed as uninstaller.exe (bundled mode). Run the extracted installer
+        // under that same name, so is_uninstaller() works as in non-bundled mode.
+        // Don't wait: staying alive would keep this exe locked inside the install
+        // dir and block its removal. The uninstaller deletes `tmp` itself on exit.
+        let as_uninstaller = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("uninstaller.exe")))
+            .unwrap_or(false);
+        if as_uninstaller {
+            let uninstaller = tmp.join("uninstaller.exe");
+            let started = std::fs::rename(&installer, &uninstaller).is_ok()
+                && std::process::Command::new(&uninstaller).current_dir(&tmp).spawn().is_ok();
+            if !started {
+                show_error(&format!("Could not start the {APP_NAME} uninstaller."));
+            }
+            return;
+        }
+
+        let _ = std::process::Command::new(&installer).current_dir(&tmp).status();
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

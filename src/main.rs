@@ -73,6 +73,43 @@ mod windows {
         Ok(())
     }
 
+    /// Setup stub (setup.exe built without a payload) shipped in bundled archives.
+    const UNINSTALL_STUB: &str = "uninstaller-stub.exe";
+
+    /// Zip `src` (the extracted installer) without app/ and the stub: what the
+    /// uninstaller stub extracts to %TEMP% to run the GTK uninstall wizard.
+    fn write_uninstall_payload(src: &Path, out: &Path) -> std::io::Result<()> {
+        use zip::write::SimpleFileOptions;
+        fn add(
+            zip: &mut zip::ZipWriter<std::io::BufWriter<std::fs::File>>,
+            opts: SimpleFileOptions,
+            root: &Path,
+            dir: &Path,
+        ) -> std::io::Result<()> {
+            for entry in std::fs::read_dir(dir)? {
+                let path = entry?.path();
+                let rel = path.strip_prefix(root).map_err(std::io::Error::other)?;
+                if dir == root && (rel == Path::new("app") || rel == Path::new(UNINSTALL_STUB)) {
+                    continue;
+                }
+                if path.is_dir() {
+                    add(zip, opts, root, &path)?;
+                } else {
+                    let name = rel.to_string_lossy().replace('\\', "/");
+                    zip.start_file(name, opts).map_err(std::io::Error::other)?;
+                    std::io::copy(&mut std::fs::File::open(&path)?, zip)?;
+                }
+            }
+            Ok(())
+        }
+        let file = std::io::BufWriter::new(std::fs::File::create(out)?);
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        add(&mut zip, opts, src, src)?;
+        zip.finish().map_err(std::io::Error::other)?;
+        Ok(())
+    }
+
 fn create_shortcut(target: &Path, lnk: &Path) {
         let t = target.to_string_lossy().replace('\'', "''");
         let l = lnk.to_string_lossy().replace('\'', "''");
@@ -242,22 +279,19 @@ fn create_shortcut(target: &Path, lnk: &Path) {
     }
 
     fn do_install(src: &Path, dest: &Path, desktop: bool, startmenu: bool) -> std::io::Result<()> {
-        // Bundled mode installs setup.exe as the uninstaller; without it (installer.exe
-        // run straight from the zip) the install could never be removed. Check before
-        // writing anything.
-        let setup_exe = if BUNDLED_UNINSTALLER {
-            Some(std::env::var_os("SETUP_EXE_PATH").ok_or_else(|| {
-                std::io::Error::other(gettext("This installer must be run through setup.exe."))
-            })?)
-        } else {
-            None
-        };
+        // Bundled mode: the uninstaller is the signed setup stub plus uninstall.dat,
+        // a zip of this installer's runtime (everything here except app/ and the stub).
+        let stub = src.join(UNINSTALL_STUB);
+        if BUNDLED_UNINSTALLER && !stub.exists() {
+            return Err(std::io::Error::other(format!("{UNINSTALL_STUB} is missing from the installer package.")));
+        }
         // Marker first, so a partial install still counts as ours on retry.
         std::fs::create_dir_all(dest)?;
         std::fs::write(dest.join(INSTALL_MARKER), APP_ID)?;
-        if let Some(setup_exe) = setup_exe {
+        if BUNDLED_UNINSTALLER {
             copy_dir(&src.join("app"), dest)?;
-            std::fs::copy(setup_exe, dest.join("uninstaller.exe"))?;
+            std::fs::copy(&stub, dest.join("uninstaller.exe"))?;
+            write_uninstall_payload(src, &dest.join("uninstall.dat"))?;
         } else {
             // Non-bundled: the Makefile merges the app payload into the archive root
             // alongside the installer's GTK runtime (cp -rT), so there is only one set

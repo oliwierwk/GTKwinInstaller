@@ -9,7 +9,7 @@ leaves an `uninstaller.exe` in the install directory.
 | Mode | Use when | Installed | Uninstaller |
 |------|----------|-----------|-------------|
 | **Non-bundled** (default) | App is a GTK app built with the same MSYS2 runtime | App merged with the GTK runtime (one set of DLLs) | `installer.exe` |
-| **Bundled** (`BUNDLED_UNINSTALLER=1`) | App has no GTK runtime | App only | `setup.exe` (carries its own GTK) |
+| **Bundled** (`BUNDLED_UNINSTALLER=1`) | App has no GTK runtime | App only | setup stub + `uninstall.dat` (compressed GTK runtime, ~23 MB) |
 
 Either way, the uninstaller is installed as `uninstaller.exe`.
 

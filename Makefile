@@ -90,11 +90,15 @@ package-windows: | check-ucrt64
 	done
 
 	# ── Target app payload ────────────────────────────────────────────────────
-	# Bundled: app goes in app/ subdir (uninstaller is setup.exe, no GTK needed).
+	# Bundled: app goes in app/ subdir. The uninstaller is the setup stub (setup
+	# built without a payload; sign it here if signing) plus uninstall.dat, a zip
+	# of this runtime written at install time — no GTK runtime is installed.
 	# Non-bundled: app merged into archive root alongside GTK runtime — one set
 	# of DLLs. App files overwrite installer's on conflict (same MSYS2 build).
 ifneq ($(IS_BUNDLED),)
 	cp -r $(APP_DIR) $(DIST_WIN)/app
+	env -u BUNDLE_ZIP cargo build --release --bin setup
+	cp $(RELEASE)/setup.exe $(DIST_WIN)/uninstaller-stub.exe
 else
 	cp -rT $(APP_DIR) $(DIST_WIN)/
 endif
