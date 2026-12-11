@@ -553,7 +553,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
     fn show_still_running(win: &ApplicationWindow) {
         AlertDialog::builder()
             .message(gettext("%s is still running").replacen("%s", APP_NAME, 1))
-            .detail(gettext("Please close %s before uninstalling.").replacen("%s", APP_NAME, 1))
+            .detail(gettext("Please close %s and try again.").replacen("%s", APP_NAME, 1))
             .build()
             .show(Some(win));
     }
@@ -568,6 +568,18 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         area.append(&bar);
         show_progress(&area, false);
         (area, label, bar)
+    }
+
+    /// `content` with the progress area laid over its bottom edge, just above the
+    /// page's buttons. As an overlay it takes no layout space, so the content stays
+    /// centered on the page whether or not progress is shown.
+    fn with_progress_overlay(content: &GtkBox, progress_box: &GtkBox) -> gtk4::Overlay {
+        let overlay = gtk4::Overlay::new();
+        overlay.set_vexpand(true);
+        overlay.set_child(Some(content));
+        progress_box.set_valign(gtk4::Align::End);
+        overlay.add_overlay(progress_box);
+        overlay
     }
 
     /// Reset the shared counters before starting an install or uninstall.
@@ -789,11 +801,9 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         oc.append(&desktop_cb);
         oc.append(&startmenu_cb);
 
-        options.append(&oc);
-
         // Install progress, shown above the buttons while installing.
         let (progress_box, progress_label, progress) = progress_area();
-        options.append(&progress_box);
+        options.append(&with_progress_overlay(&oc, &progress_box));
 
         let ob = GtkBox::new(Orientation::Horizontal, 8);
         ob.set_margin_top(8);
@@ -983,11 +993,9 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         install_path_label.add_css_class("dim-label");
         uc.append(&install_path_label);
 
-        uninstall_page.append(&uc);
-
-        // Uninstall progress, shown above the button while uninstalling.
+        // Uninstall progress, shown above the buttons while uninstalling.
         let (uprogress_box, uprogress_label, uprogress) = progress_area();
-        uninstall_page.append(&uprogress_box);
+        uninstall_page.append(&with_progress_overlay(&uc, &uprogress_box));
 
         let ub = GtkBox::new(Orientation::Horizontal, 12);
         ub.set_margin_top(8);
