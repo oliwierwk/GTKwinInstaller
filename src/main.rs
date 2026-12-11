@@ -35,6 +35,8 @@ mod windows {
         let _ = textdomain("gtkwininstaller");
     }
 
+    /// The uninstaller always runs from %TEMP% as uninstaller.exe: copied there by
+    /// run() (non-bundled) or extracted and renamed by setup.exe (bundled).
     fn is_uninstaller() -> bool {
         std::env::current_exe()
             .ok()
@@ -175,6 +177,27 @@ fn create_shortcut(target: &Path, lnk: &Path) {
 
     fn temp_installer_dir() -> PathBuf {
         std::env::temp_dir().join(APP_NAME)
+    }
+
+    /// When running from the %TEMP% copy (setup.exe extraction or the uninstaller's
+    /// relaunch), delete that copy once this process exits — on any exit, not only
+    /// after uninstalling. Only ever targets temp_installer_dir(); paths are compared
+    /// canonicalized because %TEMP% may be reported as an 8.3 short path.
+    fn schedule_temp_cleanup() {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Some(dir) = exe.parent() else { return };
+        let (Ok(a), Ok(b)) = (std::fs::canonicalize(dir), std::fs::canonicalize(temp_installer_dir())) else { return };
+        if a != b { return; }
+        let pid = std::process::id();
+        let t = dir.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+             Remove-Item -Recurse -Force '{t}'"
+        );
+        let _ = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
     }
 
     fn show_native_error(msg: &str) {
@@ -837,22 +860,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                         drop(guard);
                         match res {
                             Ok(()) => {
-                                if let Ok(exe) = std::env::current_exe() {
-                                    if exe.starts_with(std::env::temp_dir()) {
-                                        if let Some(tmp) = exe.parent() {
-                                            let pid = std::process::id();
-                                            let t = tmp.to_string_lossy().replace('\'', "''");
-                                            let script = format!(
-                                                "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-                                                 Remove-Item -Recurse -Force '{t}'"
-                                            );
-                                            let _ = std::process::Command::new("powershell")
-                                                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                                                .creation_flags(CREATE_NO_WINDOW)
-                                                .spawn();
-                                        }
-                                    }
-                                }
+                                // %TEMP% copy is removed on exit by schedule_temp_cleanup.
                                 if let Some(win) = window_weak.upgrade() {
                                     let win_weak = win.downgrade();
                                     AlertDialog::builder()
@@ -938,6 +946,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         glib::set_application_name(APP_NAME);
         let app = adw::Application::builder().application_id(APP_ID).build();
         app.connect_activate(build_ui);
+        app.connect_shutdown(|_| schedule_temp_cleanup());
         app.run();
     }
 }
