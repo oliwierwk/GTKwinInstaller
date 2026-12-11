@@ -83,6 +83,10 @@ wizard pages, installs with the defaults (or updates, downgrades, or uninstalls 
 uninstaller) with the progress bar showing, and stops on the final page. `/reinstall`
 works with it too. Problems such as the app running show the usual dialog.
 
+To also skip the final page, add `/close` (close the window) or `/launch` (start the app,
+then close). They apply only on success; errors stay on screen. If the same version is
+already installed, they close right away, and `/launch` starts the installed app.
+
 With `/silent`, errors are written to stderr; the exit code says what happened:
 
 | Code | Meaning |

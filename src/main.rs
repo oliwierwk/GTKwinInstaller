@@ -462,6 +462,19 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         }
     }
 
+    /// Start the installed app (APP_EXE) from `dir`, if there is one.
+    fn launch_app(dir: &Path) {
+        if APP_EXE.is_empty() { return; }
+        let _ = std::process::Command::new(dir.join(APP_EXE)).current_dir(dir).spawn();
+    }
+
+    /// With /noninteractive, how to finish once done: Some(true) for /launch (start
+    /// the app, then close), Some(false) for /close; None stops on the final page.
+    fn auto_finish() -> Option<bool> {
+        if !has_flag("/noninteractive") { return None; }
+        if has_flag("/launch") { Some(true) } else if has_flag("/close") { Some(false) } else { None }
+    }
+
     /// Command-line flag such as "/silent", case-insensitive.
     fn has_flag(flag: &str) -> bool {
         std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case(flag))
@@ -958,6 +971,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             .as_deref()
             .is_some_and(|v| compare_versions(APP_VERSION, v) == std::cmp::Ordering::Equal);
         let has_existing = existing.is_some();
+        let existing_dir = existing.clone();
         let action: Option<(String, bool)> = (!uninstaller).then(|| {
             use std::cmp::Ordering::*;
             match installed.as_deref().map(|v| compare_versions(APP_VERSION, v)) {
@@ -1315,6 +1329,11 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                             Ok(()) => {
                                 // %TEMP% copy is removed on exit by schedule_temp_cleanup.
                                 if let Some(win) = window_weak.upgrade() {
+                                    // /noninteractive /close or /launch: no final dialog.
+                                    if auto_finish().is_some() {
+                                        win.close();
+                                        return glib::ControlFlow::Break;
+                                    }
                                     let win_weak = win.downgrade();
                                     AlertDialog::builder()
                                         .message(gettext("%s has been uninstalled.").replacen("%s", APP_NAME, 1))
@@ -1355,10 +1374,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if let Some(launch_btn) = &launch_btn {
             let window_weak = window.downgrade();
             launch_btn.connect_clicked(move |_| {
-                let dest = PathBuf::from(entry.text().as_str());
-                let _ = std::process::Command::new(dest.join(APP_EXE))
-                    .current_dir(&dest)
-                    .spawn();
+                launch_app(&PathBuf::from(entry.text().as_str()));
                 if let Some(win) = window_weak.upgrade() { win.close(); }
             });
         }
@@ -1366,12 +1382,25 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         // /noninteractive: take the defaults, as /silent would, but in the window:
         // install to the default folder with both shortcuts (license accepted), update
         // or downgrade without asking, uninstall as the uninstaller. The same version
-        // is left alone unless /reinstall is given.
+        // is left alone unless /reinstall is given. /close or /launch also takes the
+        // last step on success; failures stay on screen.
         if has_flag("/noninteractive") {
+            if let Some(launch) = auto_finish() {
+                let close_btn = close_btn.clone();
+                let launch_btn = launch_btn.clone();
+                stack.connect_visible_child_name_notify(move |stack| {
+                    if stack.visible_child_name().as_deref() != Some("complete") { return; }
+                    match (&launch_btn, launch) {
+                        (Some(launch_btn), true) => launch_btn.emit_clicked(),
+                        _ => close_btn.emit_clicked(),
+                    }
+                });
+            }
             let stack = stack.clone();
             let install_btn = install_btn.clone();
             let uninstall_btn = uninstall_btn.clone();
             let src = src.clone();
+            let window_weak = window.downgrade();
             glib::idle_add_local_once(move || {
                 if uninstaller {
                     uninstall_btn.emit_clicked();
@@ -1384,6 +1413,12 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                         print_license(&src);
                         start_update();
                     }
+                } else if let Some(launch) = auto_finish() {
+                    // Same version, nothing to do: still take the requested last step.
+                    if launch {
+                        if let Some(dir) = &existing_dir { launch_app(dir); }
+                    }
+                    if let Some(win) = window_weak.upgrade() { win.close(); }
                 }
             });
         }
