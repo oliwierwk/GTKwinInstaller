@@ -89,21 +89,6 @@ package-windows: | check-ucrt64
 	    | grep -i ucrt64 | awk '{print $$3}' | xargs -I{} cp -n {} $(DIST_WIN)/ 2>/dev/null || true; \
 	done
 
-	# ── Target app payload ────────────────────────────────────────────────────
-	# Bundled: app goes in app/ subdir. The uninstaller is the setup stub (setup
-	# built without a payload; sign it here if signing) plus uninstall.dat, a zip
-	# of this runtime written at install time — no GTK runtime is installed.
-	# Non-bundled: app merged into archive root alongside GTK runtime — one set
-	# of DLLs. App files overwrite installer's on conflict (same MSYS2 build).
-ifneq ($(IS_BUNDLED),)
-	cp -r $(APP_DIR) $(DIST_WIN)/app
-	env -u BUNDLE_ZIP cargo build --release --bin setup
-	cp $(RELEASE)/setup.exe $(DIST_WIN)/uninstaller-stub.exe
-else
-	cp -rT $(APP_DIR) $(DIST_WIN)/
-endif
-	# ─────────────────────────────────────────────────────────────────────────
-
 	# License shown during installation (optional; empty LICENSE hides the page)
 	$(if $(LICENSE),[ -f '$(LICENSE)' ] && cp '$(LICENSE)' $(DIST_WIN)/assets/license.txt || true)
 
@@ -118,6 +103,25 @@ endif
 	  mkdir -p $(DIST_WIN)/share/locale/$$lang/LC_MESSAGES; \
 	  msgfmt -o $(DIST_WIN)/share/locale/$$lang/LC_MESSAGES/gtkwininstaller.mo "$$po"; \
 	done)
+
+	# ── Target app payload (last: after everything the installer needs) ──────
+	# Bundled: app goes in app/ subdir. The uninstaller is the setup stub (setup
+	# built without a payload; sign it here if signing) plus uninstall.dat, a zip
+	# of this runtime written at install time — no GTK runtime is installed.
+	# Non-bundled: app merged into archive root alongside GTK runtime — one set
+	# of DLLs. App files overwrite installer's on conflict (same MSYS2 build).
+ifneq ($(IS_BUNDLED),)
+	cp -r $(APP_DIR) $(DIST_WIN)/app
+	env -u BUNDLE_ZIP cargo build --release --bin setup
+	cp $(RELEASE)/setup.exe $(DIST_WIN)/uninstaller-stub.exe
+else
+	# List the installer's own runtime files first: the uninstaller relaunches
+	# from %TEMP% with only these, not the whole merged install dir.
+	cd $(DIST_WIN) && find . -type f | sed 's|^\./||' | sort > ../files.tmp \
+	  && mv ../files.tmp .gtkwininstaller-files
+	cp -rT $(APP_DIR) $(DIST_WIN)/
+endif
+	# ─────────────────────────────────────────────────────────────────────────
 
 	# Pack portable ZIP
 	rm -f $(ZIP)

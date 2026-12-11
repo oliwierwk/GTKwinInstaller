@@ -212,6 +212,34 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         })().unwrap_or(false)
     }
 
+    /// List of the installer's own runtime files (relative paths), written by the
+    /// Makefile before the app is merged in (non-bundled mode only).
+    const RUNTIME_LIST: &str = ".gtkwininstaller-files";
+
+    /// Copy what the uninstaller needs to run from %TEMP%: the files in RUNTIME_LIST
+    /// plus this exe, instead of the whole install dir with the app in it. Installs
+    /// made before the list existed fall back to copying everything.
+    fn copy_uninstaller_runtime(install_dir: &Path, self_exe: &Path, tmp: &Path) -> std::io::Result<()> {
+        use std::path::Component;
+        let Ok(list) = std::fs::read_to_string(install_dir.join(RUNTIME_LIST)) else {
+            return copy_dir(install_dir, tmp);
+        };
+        for rel in list.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let rel = Path::new(rel);
+            // installer.exe is installed as uninstaller.exe (= self_exe, copied below).
+            if rel == Path::new("installer.exe") { continue; }
+            if !rel.components().all(|c| matches!(c, Component::Normal(_))) { continue; }
+            let from = install_dir.join(rel);
+            if !from.is_file() { continue; }
+            let to = tmp.join(rel);
+            if let Some(parent) = to.parent() { std::fs::create_dir_all(parent)?; }
+            std::fs::copy(&from, &to)?;
+        }
+        std::fs::create_dir_all(tmp)?;
+        std::fs::copy(self_exe, tmp.join(self_exe.file_name().unwrap_or_default()))?;
+        Ok(())
+    }
+
     fn temp_installer_dir() -> PathBuf {
         std::env::temp_dir().join(APP_NAME)
     }
@@ -973,7 +1001,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                         }
                         let _ = std::fs::remove_dir_all(&tmp);
                     }
-                    if copy_dir(&install_dir, &tmp).is_ok() {
+                    if copy_uninstaller_runtime(&install_dir, &self_exe, &tmp).is_ok() {
                         let _ = std::process::Command::new(&tmp_exe)
                             .env("GTKWININSTALLER_INSTALL_DIR", &install_dir)
                             .creation_flags(CREATE_NO_WINDOW)
