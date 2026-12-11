@@ -10,7 +10,7 @@ fn main() {
 
 #[cfg(windows)]
 mod windows {
-    use super::config::{APP_DESCRIPTION, APP_EXE, APP_ID, APP_NAME, BUNDLED_UNINSTALLER, LICENSE_PATH, PUBLISHER, reg_key};
+    use super::config::{APP_DESCRIPTION, APP_EXE, APP_ID, APP_NAME, APP_VERSION, BUNDLED_UNINSTALLER, LICENSE_PATH, PUBLISHER, compare_versions, reg_key};
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use winreg::enums::*;
@@ -143,6 +143,21 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             .status();
     }
 
+    fn desktop_shortcut() -> Option<PathBuf> {
+        dirs::desktop_dir().map(|d| d.join(format!("{APP_NAME}.lnk")))
+    }
+
+    fn startmenu_shortcut() -> Option<PathBuf> {
+        dirs::data_dir().map(|d| d.join(format!("Microsoft\\Windows\\Start Menu\\Programs\\{APP_NAME}.lnk")))
+    }
+
+    /// Version recorded by the existing install; None for installs made before
+    /// versions were recorded.
+    fn installed_version() -> Option<String> {
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(reg_key()).ok()?;
+        key.get_value::<String, _>("DisplayVersion").ok().filter(|v| !v.trim().is_empty())
+    }
+
     fn existing_install() -> Option<PathBuf> {
         let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(reg_key()).ok()?;
         let loc: String = key.get_value("InstallLocation").ok()?;
@@ -154,10 +169,13 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if let Ok((key, _)) = hkcu.create_subkey(reg_key()) {
             let _ = key.set_value("DisplayName", &APP_NAME);
             let _ = key.set_value("Publisher", &PUBLISHER);
+            let _ = key.set_value("DisplayVersion", &APP_VERSION);
             let _ = key.set_value("InstallLocation", &dest.to_string_lossy().as_ref());
             let uninstall_exe = dest.join("uninstaller.exe");
             let _ = key.set_value("DisplayIcon",     &uninstall_exe.to_string_lossy().as_ref());
             let _ = key.set_value("UninstallString", &uninstall_exe.to_string_lossy().as_ref());
+            let quiet = format!("\"{}\" /silent", uninstall_exe.to_string_lossy());
+            let _ = key.set_value("QuietUninstallString", &quiet);
             let _ = key.set_value("NoModify", &1u32);
             let _ = key.set_value("NoRepair", &1u32);
         }
@@ -175,15 +193,21 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         }
         if install_dir.exists() { scan_dir(install_dir, &mut paths); }
 
-        if let Some(d) = dirs::desktop_dir() {
-            let p = d.join(format!("{APP_NAME}.lnk"));
-            if p.exists() { paths.push(p); }
-        }
-        if let Some(d) = dirs::data_dir() {
-            let p = d.join(format!("Microsoft\\Windows\\Start Menu\\Programs\\{APP_NAME}.lnk"));
+        for p in [desktop_shortcut(), startmenu_shortcut()].into_iter().flatten() {
             if p.exists() { paths.push(p); }
         }
         paths
+    }
+
+    /// Set by the bundled uninstaller stub for a silent uninstall: its process id.
+    /// The stub runs from the install dir and waits for us, so it holds
+    /// uninstaller.exe; it is not "the app running", and we delete after it exits.
+    const WAIT_PID_ENV: &str = "GTKWININSTALLER_WAIT_PID";
+
+    /// This process, plus the waiting stub if any.
+    fn own_pids() -> Vec<u32> {
+        let parent = std::env::var(WAIT_PID_ENV).ok().and_then(|v| v.parse().ok());
+        std::iter::once(std::process::id()).chain(parent).collect()
     }
 
     /// `paths` from tracked_paths(): the uninstaller reuses the same scan for progress.
@@ -202,7 +226,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             .collect();
         if all_files.is_empty() { return false; }
 
-        let own_pid = std::process::id();
+        let own_pids = own_pids();
 
         (|| -> windows::core::Result<bool> {
             let mut session = 0u32;
@@ -228,7 +252,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             actual = needed;
             unsafe { RmGetList(session, &mut needed, &mut actual, Some(infos.as_mut_ptr()), &mut reboot).ok()? };
 
-            Ok(infos[..actual as usize].iter().any(|p| p.Process.dwProcessId != own_pid))
+            Ok(infos[..actual as usize].iter().any(|p| !own_pids.contains(&p.Process.dwProcessId)))
         })().unwrap_or(false)
     }
 
@@ -273,16 +297,50 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let Some(dir) = exe.parent() else { return };
         let (Ok(a), Ok(b)) = (std::fs::canonicalize(dir), std::fs::canonicalize(temp_installer_dir())) else { return };
         if a != b { return; }
-        let pid = std::process::id();
+        delete_after_exit(&[std::process::id()], dir);
+    }
+
+    /// Delete `dir` once all `pids` have exited, from a hidden PowerShell: for files
+    /// that the exiting processes themselves keep in use.
+    fn delete_after_exit(pids: &[u32], dir: &Path) {
+        let ids = pids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         let t = dir.to_string_lossy().replace('\'', "''");
         let script = format!(
-            "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+            "Wait-Process -Id {ids} -ErrorAction SilentlyContinue; \
              Remove-Item -Recurse -Force '{t}'"
         );
         let _ = std::process::Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn();
+    }
+
+    /// Silent uninstall, run in place (non-bundled: from the install dir; bundled:
+    /// from %TEMP% while the stub waits in the install dir). Files this process or
+    /// the stub keep in use (the uninstaller, its loaded DLLs) can't be deleted yet;
+    /// they and the folder are removed right after both exit.
+    fn run_silent_uninstall() -> i32 {
+        let Some(dir) = existing_install() else {
+            eprintln!("{APP_NAME} is not installed.");
+            return 2;
+        };
+        let files = tracked_paths(&dir);
+        if locked_by_other_process(&files) {
+            eprintln!("{APP_NAME} is running. Close it and try again.");
+            return 3;
+        }
+        match do_uninstall(&dir, &files) {
+            Ok(()) => 0,
+            // No other process holds these files (checked above): the rest is ours.
+            Err(_) if dir.exists() => {
+                delete_after_exit(&own_pids(), &dir);
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        }
     }
 
     fn show_native_error(msg: &str) {
@@ -299,13 +357,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
     /// that fail (e.g. read-only) are skipped here; the final remove_dir_all removes
     /// them and the empty folders, and reports any real error.
     fn do_uninstall(install_dir: &Path, files: &[PathBuf]) -> std::io::Result<()> {
-        if let Some(d) = dirs::desktop_dir() {
-            let _ = std::fs::remove_file(d.join(format!("{APP_NAME}.lnk")));
-        }
-        if let Some(data) = dirs::data_dir() {
-            let _ = std::fs::remove_file(
-                data.join(format!("Microsoft\\Windows\\Start Menu\\Programs\\{APP_NAME}.lnk")),
-            );
+        for p in [desktop_shortcut(), startmenu_shortcut()].into_iter().flatten() {
+            let _ = std::fs::remove_file(p);
         }
         let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(reg_key());
         let _ = std::env::set_current_dir(std::env::temp_dir());
@@ -340,6 +393,8 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         if BUNDLED_UNINSTALLER && !stub.exists() {
             return Err(std::io::Error::other(format!("{UNINSTALL_STUB} is missing from the installer package.")));
         }
+        PROGRESS_DONE.store(0, std::sync::atomic::Ordering::Relaxed);
+        PROGRESS_TOTAL.store(dir_size(src).max(1), std::sync::atomic::Ordering::Relaxed);
         // Marker first, so a partial install still counts as ours on retry.
         std::fs::create_dir_all(dest)?;
         std::fs::write(dest.join(INSTALL_MARKER), APP_ID)?;
@@ -367,20 +422,87 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         write_registry(dest);
         if !APP_EXE.is_empty() {
             let exe = dest.join(APP_EXE);
-            if desktop {
-                if let Some(d) = dirs::desktop_dir() {
-                    create_shortcut(&exe, &d.join(format!("{APP_NAME}.lnk")));
-                }
-            }
-            if startmenu {
-                if let Some(data) = dirs::data_dir() {
-                    let programs = data.join("Microsoft\\Windows\\Start Menu\\Programs");
-                    let _ = std::fs::create_dir_all(&programs);
-                    create_shortcut(&exe, &programs.join(format!("{APP_NAME}.lnk")));
+            let wanted = [(desktop, desktop_shortcut()), (startmenu, startmenu_shortcut())];
+            for (_, lnk) in wanted.iter().filter(|(on, _)| *on) {
+                if let Some(lnk) = lnk {
+                    if let Some(dir) = lnk.parent() { let _ = std::fs::create_dir_all(dir); }
+                    create_shortcut(&exe, lnk);
                 }
             }
         }
         Ok(())
+    }
+
+    /// Update, reinstall or downgrade in place: remove the installed files (`files`
+    /// is tracked_paths(dest)) and install this version into the same folder, with
+    /// the same shortcuts as before. The registry entry is rewritten by do_install.
+    fn do_update(src: &Path, dest: &Path, files: &[PathBuf]) -> std::io::Result<()> {
+        let had = |lnk: Option<PathBuf>| lnk.is_some_and(|p| p.exists());
+        let (desktop, startmenu) = (had(desktop_shortcut()), had(startmenu_shortcut()));
+        for file in files {
+            let _ = std::fs::remove_file(file);
+        }
+        if dest.exists() {
+            std::fs::remove_dir_all(dest)?;
+        }
+        do_install(src, dest, desktop, startmenu)
+    }
+
+    /// The packaged license, if any (shown on the license page).
+    fn license_text(src: &Path) -> Option<String> {
+        std::fs::read_to_string(src.join(LICENSE_PATH)).ok().filter(|s| !s.is_empty())
+    }
+
+    /// /silent and /noninteractive skip the license page: print the license to
+    /// stdout instead, so a log records what was accepted.
+    fn print_license(src: &Path) {
+        if let Some(text) = license_text(src) {
+            println!("Accepting license...");
+            println!("{}", text.trim_end());
+        }
+    }
+
+    /// Command-line flag such as "/silent", case-insensitive.
+    fn has_flag(flag: &str) -> bool {
+        std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case(flag))
+    }
+
+    /// `/silent`: no window. Installs to the default location with both shortcuts,
+    /// or updates the existing install in place (also to an older version). The
+    /// same version is left alone unless `/reinstall` is given. As the uninstaller,
+    /// uninstalls. Errors go to stderr. Exit codes: 0 done (or nothing to do),
+    /// 1 failed, 2 not installed, 3 app is running, 4 default location not empty.
+    fn run_silent(src: &Path) -> i32 {
+        if is_uninstaller() {
+            return run_silent_uninstall();
+        }
+        let same_version = installed_version()
+            .is_some_and(|v| compare_versions(APP_VERSION, &v) == std::cmp::Ordering::Equal);
+        if existing_install().is_some() && same_version && !has_flag("/reinstall") {
+            println!("{APP_NAME} {APP_VERSION} is already installed.");
+            return 0;
+        }
+        let result = if let Some(dir) = existing_install() {
+            let files = tracked_paths(&dir);
+            if locked_by_other_process(&files) {
+                eprintln!("{APP_NAME} is running. Close it and try again.");
+                return 3;
+            }
+            print_license(src);
+            do_update(src, &dir, &files)
+        } else {
+            let dest = default_install_path();
+            if !matches!(check_dest(&dest), DestCheck::Ok) {
+                eprintln!("{} is not empty.", dest.display());
+                return 4;
+            }
+            print_license(src);
+            do_install(src, &dest, true, true)
+        };
+        match result {
+            Ok(()) => 0,
+            Err(e) => { eprintln!("{e}"); 1 }
+        }
     }
 
     fn asset_path(assets: &std::path::Path, stem: &str, dark: bool) -> std::path::PathBuf {
@@ -428,6 +550,14 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         image
     }
 
+    fn show_still_running(win: &ApplicationWindow) {
+        AlertDialog::builder()
+            .message(gettext("%s is still running").replacen("%s", APP_NAME, 1))
+            .detail(gettext("Please close %s before uninstalling.").replacen("%s", APP_NAME, 1))
+            .build()
+            .show(Some(win));
+    }
+
     /// Percentage label above a progress bar; starts hidden (see show_progress).
     fn progress_area() -> (GtkBox, Label, ProgressBar) {
         let area = GtkBox::new(Orientation::Vertical, 6);
@@ -471,8 +601,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let assets = src.join("assets");
         let style_manager = adw::StyleManager::default();
 
-        let license_text: Option<String> =
-            std::fs::read_to_string(src.join(LICENSE_PATH)).ok().filter(|s| !s.is_empty());
+        let license_text = license_text(&src);
         let has_license = license_text.is_some();
 
         let existing = existing_install();
@@ -817,13 +946,42 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         install_path_label.add_css_class("dim-label");
         uc.append(&install_path_label);
 
+        // Update / Reinstall / Downgrade next to Uninstall, unless opened as the
+        // uninstaller. Unknown installed version (older installs) counts as update.
+        let installed = installed_version();
+        let same_version = installed
+            .as_deref()
+            .is_some_and(|v| compare_versions(APP_VERSION, v) == std::cmp::Ordering::Equal);
+        let has_existing = existing.is_some();
+        let action: Option<(String, bool)> = (!uninstaller).then(|| {
+            use std::cmp::Ordering::*;
+            match installed.as_deref().map(|v| compare_versions(APP_VERSION, v)) {
+                None | Some(Greater) => (gettext("Update"), false),
+                Some(Equal) => (gettext("Reinstall"), false),
+                Some(Less) => (gettext("Downgrade"), true),
+            }
+        });
+        if action.is_some() {
+            let text = match &installed {
+                Some(v) => gettext("Version %s is installed. This installer contains version %s.")
+                    .replacen("%s", v, 1)
+                    .replacen("%s", APP_VERSION, 1),
+                None => gettext("This installer contains version %s.").replacen("%s", APP_VERSION, 1),
+            };
+            let version_label = Label::new(Some(&text));
+            version_label.add_css_class("dim-label");
+            version_label.set_wrap(true);
+            version_label.set_justify(gtk4::Justification::Center);
+            uc.append(&version_label);
+        }
+
         uninstall_page.append(&uc);
 
         // Uninstall progress, shown above the button while uninstalling.
         let (uprogress_box, uprogress_label, uprogress) = progress_area();
         uninstall_page.append(&uprogress_box);
 
-        let ub = GtkBox::new(Orientation::Horizontal, 0);
+        let ub = GtkBox::new(Orientation::Horizontal, 12);
         ub.set_margin_top(8);
         let us1 = Label::new(None);
         us1.set_hexpand(true);
@@ -834,8 +992,16 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             .build();
         let us2 = Label::new(None);
         us2.set_hexpand(true);
+        let update_btn = action.as_ref().map(|(label, _)| {
+            Button::builder()
+                .label(label.as_str())
+                .css_classes(["suggested-action", "pill"])
+                .width_request(120)
+                .build()
+        });
         ub.append(&us1);
         ub.append(&uninstall_btn);
+        if let Some(b) = &update_btn { ub.append(b); }
         ub.append(&us2);
         uninstall_page.append(&ub);
 
@@ -943,7 +1109,6 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 let src = src.clone();
 
                 std::thread::spawn(move || {
-                    PROGRESS_TOTAL.store(dir_size(&src).max(1), std::sync::atomic::Ordering::Relaxed);
                     *result_thread.lock().unwrap() = Some(do_install(&src, &dest, desktop, startmenu));
                 });
 
@@ -991,23 +1156,108 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             });
         }
 
+        // Update / Reinstall / Downgrade
+        let mut auto_update: Option<std::rc::Rc<dyn Fn()>> = None;
+        if let (Some(update_btn), Some(install_path), Some((action_label, downgrade))) =
+            (update_btn.clone(), existing.clone(), action)
+        {
+            let start_update = {
+                let stack = stack.clone();
+                let failed_detail = failed_detail.clone();
+                let entry = entry.clone();
+                let src = src.clone();
+                let uninstall_btn = uninstall_btn.clone();
+                let update_btn = update_btn.clone();
+                let (pbox, plabel, pbar) = (uprogress_box.clone(), uprogress_label.clone(), uprogress.clone());
+                let window_weak = window.downgrade();
+                std::rc::Rc::new(move || {
+                    let files = tracked_paths(&install_path);
+                    if locked_by_other_process(&files) {
+                        if let Some(win) = window_weak.upgrade() { show_still_running(&win); }
+                        return;
+                    }
+                    update_btn.set_label(&gettext("Updating..."));
+                    update_btn.set_sensitive(false);
+                    uninstall_btn.set_sensitive(false);
+                    // "Try again" (failed page → options) and Finish use the entry's path.
+                    entry.set_text(&install_path.to_string_lossy());
+                    reset_progress(&plabel, &pbar, 0);
+                    show_progress(&pbox, true);
+
+                    let result: std::sync::Arc<std::sync::Mutex<Option<std::io::Result<()>>>> =
+                        std::sync::Arc::new(std::sync::Mutex::new(None));
+                    let result_thread = std::sync::Arc::clone(&result);
+                    let (src, dest) = (src.clone(), install_path.clone());
+                    std::thread::spawn(move || {
+                        *result_thread.lock().unwrap() = Some(do_update(&src, &dest, &files));
+                    });
+
+                    let (stack, failed_detail) = (stack.clone(), failed_detail.clone());
+                    let (pbox, plabel, pbar) = (pbox.clone(), plabel.clone(), pbar.clone());
+                    let (update_btn, uninstall_btn) = (update_btn.clone(), uninstall_btn.clone());
+                    let action_label = action_label.clone();
+                    glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
+                        update_progress(&plabel, &pbar);
+                        let Some(res) = result.lock().unwrap().take() else {
+                            return glib::ControlFlow::Continue;
+                        };
+                        show_progress(&pbox, false);
+                        update_btn.set_label(&action_label);
+                        update_btn.set_sensitive(true);
+                        uninstall_btn.set_sensitive(true);
+                        stack.set_transition_type(StackTransitionType::SlideLeft);
+                        match res {
+                            Ok(()) => stack.set_visible_child_name("complete"),
+                            Err(e) => {
+                                failed_detail.set_text(&e.to_string());
+                                stack.set_visible_child_name("failed");
+                            }
+                        }
+                        glib::ControlFlow::Break
+                    });
+                })
+            };
+
+            auto_update = Some(start_update.clone());
+
+            let window_weak = window.downgrade();
+            update_btn.connect_clicked(move |_| {
+                if !downgrade {
+                    start_update();
+                    return;
+                }
+                let Some(win) = window_weak.upgrade() else { return };
+                let start_update = start_update.clone();
+                AlertDialog::builder()
+                    .message(gettext("Downgrade %s?").replacen("%s", APP_NAME, 1))
+                    .detail(
+                        gettext("The installed version %s is newer than this installer's version %s.")
+                            .replacen("%s", installed.as_deref().unwrap_or(""), 1)
+                            .replacen("%s", APP_VERSION, 1),
+                    )
+                    .buttons(vec![gettext("Cancel"), gettext("Downgrade")])
+                    .cancel_button(0)
+                    .default_button(0)
+                    .build()
+                    .choose(Some(&win), None::<&gio::Cancellable>, move |res| {
+                        if matches!(res, Ok(1)) { start_update(); }
+                    });
+            });
+        }
+
         // Uninstall
         if let Some(install_path) = existing {
             let window_weak = window.downgrade();
+            let update_btn = update_btn.clone();
             uninstall_btn.connect_clicked(move |btn| {
                 let files = tracked_paths(&install_path);
                 if locked_by_other_process(&files) {
-                    if let Some(win) = window_weak.upgrade() {
-                        AlertDialog::builder()
-                            .message(gettext("%s is still running").replacen("%s", APP_NAME, 1))
-                            .detail(gettext("Please close %s before uninstalling.").replacen("%s", APP_NAME, 1))
-                            .build()
-                            .show(Some(&win));
-                    }
+                    if let Some(win) = window_weak.upgrade() { show_still_running(&win); }
                     return;
                 }
                 btn.set_label(&gettext("Uninstalling..."));
                 btn.set_sensitive(false);
+                if let Some(b) = &update_btn { b.set_sensitive(false); }
                 reset_progress(&uprogress_label, &uprogress, files.len().max(1) as u64);
                 show_progress(&uprogress_box, true);
 
@@ -1020,6 +1270,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                 });
 
                 let btn = btn.clone();
+                let update_btn = update_btn.clone();
                 let window_weak = window_weak.clone();
                 let uprogress_box = uprogress_box.clone();
                 let uprogress_label = uprogress_label.clone();
@@ -1046,6 +1297,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                                 show_progress(&uprogress_box, false);
                                 btn.set_label(&gettext("Uninstall"));
                                 btn.set_sensitive(true);
+                                if let Some(b) = &update_btn { b.set_sensitive(true); }
                                 if let Some(win) = window_weak.upgrade() {
                                     AlertDialog::builder()
                                         .message(gettext("Uninstallation failed"))
@@ -1078,6 +1330,31 @@ fn create_shortcut(target: &Path, lnk: &Path) {
             });
         }
 
+        // /noninteractive: take the defaults, as /silent would, but in the window:
+        // install to the default folder with both shortcuts (license accepted), update
+        // or downgrade without asking, uninstall as the uninstaller. The same version
+        // is left alone unless /reinstall is given.
+        if has_flag("/noninteractive") {
+            let stack = stack.clone();
+            let install_btn = install_btn.clone();
+            let uninstall_btn = uninstall_btn.clone();
+            let src = src.clone();
+            glib::idle_add_local_once(move || {
+                if uninstaller {
+                    uninstall_btn.emit_clicked();
+                } else if !has_existing {
+                    print_license(&src);
+                    stack.set_visible_child_name("options");
+                    install_btn.emit_clicked();
+                } else if !same_version || has_flag("/reinstall") {
+                    if let Some(start_update) = auto_update {
+                        print_license(&src);
+                        start_update();
+                    }
+                }
+            });
+        }
+
         window.present();
     }
 
@@ -1085,6 +1362,10 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let self_exe = std::env::current_exe().unwrap_or_default();
         let exe_dir = self_exe.parent().map(|p| p.to_path_buf()).unwrap_or_default();
         init_gettext(&exe_dir);
+
+        if has_flag("/silent") {
+            std::process::exit(run_silent(&exe_dir));
+        }
 
         let in_temp = self_exe.starts_with(std::env::temp_dir());
 
@@ -1105,6 +1386,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
                     }
                     if copy_uninstaller_runtime(&install_dir, &self_exe, &tmp).is_ok() {
                         let _ = std::process::Command::new(&tmp_exe)
+                            .args(std::env::args_os().skip(1)) // e.g. /noninteractive
                             .env("GTKWININSTALLER_INSTALL_DIR", &install_dir)
                             .creation_flags(CREATE_NO_WINDOW)
                             .spawn();
@@ -1119,6 +1401,7 @@ fn create_shortcut(target: &Path, lnk: &Path) {
         let app = adw::Application::builder().application_id(APP_ID).build();
         app.connect_activate(build_ui);
         app.connect_shutdown(|_| schedule_temp_cleanup());
-        app.run();
+        // Arguments are ours (/silent), not GApplication's: don't let it parse them.
+        app.run_with_args(&std::env::args().take(1).collect::<Vec<_>>());
     }
 }

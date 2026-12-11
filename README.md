@@ -40,6 +40,7 @@ see the same values. Relative paths are relative to the installer repo root.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `APP_NAME` | `MyApp` | Name shown in the wizard and registry |
+| `APP_VERSION` | `1.0.0` | App version; decides update / reinstall / downgrade (semver, pre-release suffixes allowed) |
 | `APP_DESCRIPTION` | _(built-in text)_ | Welcome-page subtitle; translatable via `PO_DIR` |
 | `PUBLISHER` | `GTKwinInstaller` | Registry publisher |
 | `APP_ID` | `com.gtkwininstaller.GTKwinInstaller` | Reverse-DNS application ID |
@@ -51,6 +52,47 @@ see the same values. Relative paths are relative to the installer repo root.
 | `LICENSE` | `app/LICENSE` | License shown during install. Empty hides the page. |
 | `PO_DIR` | — | Extra `.po` files; override or add languages |
 | `APP_BUILD` | — | Shell command run before staging, e.g. `cargo build --release` |
+
+## Updates
+
+When `setup.exe` finds an existing install, it shows both versions with Uninstall and
+one of:
+
+- **Update**: this installer's version is newer (or the installed version is unknown)
+- **Reinstall**: same version
+- **Downgrade**: older version, after a confirmation
+
+Updating replaces the files in the existing install folder and keeps the user's
+shortcuts. Versions compare like semver: `1.3.0-beta.2` < `1.3.0-rc.1` < `1.3.0`.
+The installed uninstaller only offers Uninstall.
+
+## Silent and non-interactive modes
+
+`setup.exe /silent` installs without any window: to the default location
+(`%LOCALAPPDATA%\<APP_NAME>`) with both shortcuts, or, if the app is already installed,
+updates it in place (also to an older version). If the same version is already
+installed, it does nothing and exits with 0; add `/reinstall` to reinstall it anyway
+(`setup.exe /silent /reinstall`), for example to repair a damaged install.
+
+`uninstaller.exe /silent` uninstalls without any window. This command is also registered
+as `QuietUninstallString`, which tools such as winget use. The uninstaller's own files
+are still in use while it runs, so they and the install folder are removed right after
+it exits.
+
+`/noninteractive` does the same as `/silent`, but in the normal window: it skips the
+wizard pages, installs with the defaults (or updates, downgrades, or uninstalls as the
+uninstaller) with the progress bar showing, and stops on the final page. `/reinstall`
+works with it too. Problems such as the app running show the usual dialog.
+
+With `/silent`, errors are written to stderr; the exit code says what happened:
+
+| Code | Meaning |
+|------|---------|
+| 0 | Installed, updated or uninstalled; or the same version was already installed |
+| 1 | Failed (see stderr) |
+| 2 | Uninstall: the app is not installed |
+| 3 | The app is running |
+| 4 | Install: the default install folder is not empty |
 
 ## Translations
 

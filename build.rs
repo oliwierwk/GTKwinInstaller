@@ -124,7 +124,7 @@ fn main() {
     let cfg = load_config();
     let get = |k: &str| cfg.get(k).cloned().unwrap_or_default();
 
-    for key in ["APP_NAME", "APP_DESCRIPTION", "PUBLISHER", "APP_ID", "APP_EXE"] {
+    for key in ["APP_NAME", "APP_VERSION", "APP_DESCRIPTION", "PUBLISHER", "APP_ID", "APP_EXE"] {
         println!("cargo:rustc-env=GTKWIN_{key}={}", get(key));
     }
     println!("cargo:rustc-check-cfg=cfg(bundled_uninstaller)");

@@ -5,7 +5,7 @@ mod config;
 
 fn main() {
     #[cfg(windows)]
-    windows::run();
+    std::process::exit(windows::run());
 }
 
 #[cfg(windows)]
@@ -98,12 +98,17 @@ mod windows {
             .map_err(|e| e.to_string())
     }
 
-    pub fn run() {
+    /// Returns the exit code: the installer's, or 1 if setup itself failed.
+    pub fn run() -> i32 {
         // Installed as uninstaller.exe (bundled mode); see below.
         let as_uninstaller = std::env::current_exe()
             .ok()
             .and_then(|p| p.file_name().map(|n| n.eq_ignore_ascii_case("uninstaller.exe")))
             .unwrap_or(false);
+
+        // /silent: no dialogs; errors go to stderr and the exit code.
+        let silent = std::env::args().skip(1).any(|a| a.eq_ignore_ascii_case("/silent"));
+        let report = |msg: &str| if silent { eprintln!("{msg}") } else { show_error(msg) };
 
         let tmp = tmp_dir();
         if tmp.exists() {
@@ -111,35 +116,57 @@ mod windows {
                 // Same msgids as the GTK installer, so existing translations apply.
                 let title = if as_uninstaller { tr("%s Uninstaller") } else { tr("%s Installer") };
                 let name = title.replacen("%s", APP_NAME, 1);
-                show_error(&tr("%s is already running.").replacen("%s", &name, 1));
-                return;
+                report(&tr("%s is already running.").replacen("%s", &name, 1));
+                return 1;
             }
             let _ = std::fs::remove_dir_all(&tmp);
         }
 
         // Payload is dropped before the uninstaller starts, so uninstall.dat is not held open.
         if let Err(e) = payload().and_then(|data| extract(&data, &tmp)) {
-            show_error(&tr("Could not unpack %s: %s").replacen("%s", APP_NAME, 1).replacen("%s", &e, 1));
-            return;
+            report(&tr("Could not unpack %s: %s").replacen("%s", APP_NAME, 1).replacen("%s", &e, 1));
+            return 1;
         }
 
         let installer = tmp.join("installer.exe");
 
         // As uninstaller: run the extracted installer under the same name, so
-        // is_uninstaller() works as in non-bundled mode. Don't wait: staying alive
-        // would keep this exe locked inside the install dir and block its removal.
-        // The uninstaller deletes `tmp` itself on exit.
+        // is_uninstaller() works as in non-bundled mode.
         if as_uninstaller {
             let uninstaller = tmp.join("uninstaller.exe");
-            let started = std::fs::rename(&installer, &uninstaller).is_ok()
-                && std::process::Command::new(&uninstaller).current_dir(&tmp).spawn().is_ok();
-            if !started {
-                show_error(&tr("Could not start the %s uninstaller.").replacen("%s", APP_NAME, 1));
+            let mut cmd = std::process::Command::new(&uninstaller);
+            cmd.current_dir(&tmp);
+            if std::fs::rename(&installer, &uninstaller).is_ok() {
+                if silent {
+                    // Wait, to return the result. This exe stays in use inside the
+                    // install dir meanwhile; the uninstaller is told our id so it
+                    // isn't taken for the app running, and removes the folder once
+                    // we exit.
+                    let status = cmd
+                        .args(std::env::args_os().skip(1))
+                        .env("GTKWININSTALLER_WAIT_PID", std::process::id().to_string())
+                        .status();
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    return status.map_or(1, |s| s.code().unwrap_or(1));
+                }
+                // Interactive: don't wait, so this exe is no longer in use when the
+                // uninstall runs. The uninstaller deletes `tmp` itself on exit.
+                if cmd.args(std::env::args_os().skip(1)).spawn().is_ok() {
+                    return 0;
+                }
             }
-            return;
+            report(&tr("Could not start the %s uninstaller.").replacen("%s", APP_NAME, 1));
+            return 1;
         }
 
-        let _ = std::process::Command::new(&installer).current_dir(&tmp).status();
+        // Arguments (e.g. /silent) are passed through; stdio is inherited, so the
+        // installer's stderr reaches a redirecting caller.
+        let code = std::process::Command::new(&installer)
+            .current_dir(&tmp)
+            .args(std::env::args_os().skip(1))
+            .status()
+            .map_or(1, |s| s.code().unwrap_or(1));
         let _ = std::fs::remove_dir_all(&tmp);
+        code
     }
 }
